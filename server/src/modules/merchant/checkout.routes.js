@@ -10,7 +10,7 @@ import {
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const PIN_RE = /^\d{4}$/;
 
-export function createCheckoutRouter({ dbPool }) {
+export function createCheckoutRouter({ dbPool, onStopAfterDebit } = {}) {
   const router = Router();
   router.use(requireAuth);
 
@@ -60,6 +60,7 @@ export function createCheckoutRouter({ dbPool }) {
         userId: req.userId,
         fromAccountId,
         pin,
+        onStopAfterDebit,
       });
       return res.json(result);
     } catch (error) {

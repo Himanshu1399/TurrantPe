@@ -24,6 +24,8 @@ const TEST_DB_URL = resolveTestDatabaseUrl();
 const pool = new pg.Pool({ connectionString: TEST_DB_URL });
 
 async function resetTestDb() {
+  await pool.query('DELETE FROM webhook_deliveries');
+  await pool.query('DELETE FROM payment_requests');
   await pool.query('DELETE FROM payment_events');
   await pool.query('DELETE FROM ledger_entries');
   await pool.query('DELETE FROM payments');

@@ -3,6 +3,79 @@ import {
   reversePendingPayment,
 } from './payment.repository.js';
 import { getChaosState } from '../dev/chaos.js';
+import { deliverWebhook } from '../merchant/webhooks.js';
+
+async function syncPaymentRequestAndWebhook(dbPool, payment) {
+  if (!payment || payment.status !== 'SUCCESS' || !payment.idempotency_key) {
+    return;
+  }
+
+  const checkoutMatch = payment.idempotency_key.match(/^checkout:([0-9a-f-]{36})/i);
+  if (checkoutMatch) {
+    const requestId = checkoutMatch[1];
+    const prRes = await dbPool.query(
+      `UPDATE payment_requests
+       SET status = 'PAID', payment_id = $1, updated_at = NOW()
+       WHERE id = $2 AND status = 'PENDING'
+       RETURNING id, merchant_id, order_id, amount_paise, status, payment_id`,
+      [payment.id, requestId]
+    );
+    const pr = prRes.rows[0];
+    if (pr) {
+      const mRes = await dbPool.query(
+        `SELECT id, webhook_url, webhook_secret FROM merchants WHERE id = $1`,
+        [pr.merchant_id]
+      );
+      if (mRes.rows[0]) {
+        await deliverWebhook(dbPool, {
+          merchant: mRes.rows[0],
+          eventType: 'payment.succeeded',
+          data: {
+            paymentRequestId: pr.id,
+            orderId: pr.order_id,
+            amountPaise: Number(pr.amount_paise),
+            status: pr.status,
+            paymentId: payment.id,
+          },
+        });
+      }
+    }
+    return;
+  }
+
+  const refundMatch = payment.idempotency_key.match(/^refund:([0-9a-f-]{36})/i);
+  if (refundMatch) {
+    const requestId = refundMatch[1];
+    const prRes = await dbPool.query(
+      `UPDATE payment_requests
+       SET status = 'REFUNDED', refund_payment_id = $1, updated_at = NOW()
+       WHERE id = $2 AND status = 'PAID'
+       RETURNING id, merchant_id, order_id, amount_paise, status, payment_id, refund_payment_id`,
+      [payment.id, requestId]
+    );
+    const pr = prRes.rows[0];
+    if (pr) {
+      const mRes = await dbPool.query(
+        `SELECT id, webhook_url, webhook_secret FROM merchants WHERE id = $1`,
+        [pr.merchant_id]
+      );
+      if (mRes.rows[0]) {
+        await deliverWebhook(dbPool, {
+          merchant: mRes.rows[0],
+          eventType: 'payment.refunded',
+          data: {
+            paymentRequestId: pr.id,
+            orderId: pr.order_id,
+            amountPaise: Number(pr.amount_paise),
+            status: pr.status,
+            paymentId: pr.payment_id,
+            refundPaymentId: pr.refund_payment_id,
+          },
+        });
+      }
+    }
+  }
+}
 
 export async function recoverPendingPayments(
   dbPool,
@@ -29,7 +102,10 @@ export async function recoverPendingPayments(
         if (!res.alreadyResolved) reversed += 1;
       } else {
         const res = await creditReceiverFromSuspense(dbPool, row.id);
-        if (!res.alreadyResolved) settled += 1;
+        if (!res.alreadyResolved) {
+          settled += 1;
+          await syncPaymentRequestAndWebhook(dbPool, res.payment);
+        }
       }
     } catch {
       const res = await reversePendingPayment(dbPool, row.id, 'Recovery job reversal');

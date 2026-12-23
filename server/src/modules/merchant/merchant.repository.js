@@ -202,7 +202,7 @@ export async function findPaymentRequestForCheckout(dbPool, requestId) {
 
 export async function approveCheckoutRequest(
   dbPool,
-  { requestId, userId, fromAccountId, pin }
+  { requestId, userId, fromAccountId, pin, onStopAfterDebit }
 ) {
   const reqRow = await findPaymentRequestForCheckout(dbPool, requestId);
   if (!reqRow) {
@@ -215,15 +215,38 @@ export async function approveCheckoutRequest(
     throw new MerchantError(409, `Payment request is already ${reqRow.status}`);
   }
 
+  // Check prior attempts for this checkout request
+  const priorRes = await dbPool.query(
+    `SELECT id, status
+     FROM payments
+     WHERE idempotency_key LIKE $1
+     ORDER BY created_at DESC`,
+    [`checkout:${reqRow.id}%`]
+  );
+  const inProgress = priorRes.rows.find((p) => p.status === 'PENDING');
+  if (inProgress) {
+    throw new MerchantError(409, 'A payment attempt for this order is currently pending');
+  }
+  const reversedCount = priorRes.rows.filter((p) => p.status === 'REVERSED').length;
+  const idempotencyKey =
+    reversedCount === 0
+      ? `checkout:${reqRow.id}`
+      : `checkout:${reqRow.id}:retry-${reversedCount}`;
+
   const transfer = await executePayment(dbPool, {
-    idempotencyKey: `checkout:${reqRow.id}`,
+    idempotencyKey,
     userId,
     fromAccountId,
     toVpa: reqRow.merchant_vpa,
     amountPaise: Number(reqRow.amount_paise),
     pin,
     note: reqRow.note || `Order ${reqRow.order_id}`,
+    onStopAfterDebit,
   });
+
+  if (transfer.payment?.status !== 'SUCCESS') {
+    return { paymentRequest: reqRow, payment: transfer.payment };
+  }
 
   const updatedRes = await dbPool.query(
     `UPDATE payment_requests
@@ -293,10 +316,24 @@ export async function refundPaymentRequest(dbPool, { merchant, orderId }) {
     client.release();
   }
 
+  const priorRefunds = await dbPool.query(
+    `SELECT id, status FROM payments WHERE idempotency_key LIKE $1`,
+    [`refund:${pr.id}%`]
+  );
+  if (priorRefunds.rows.some((p) => p.status === 'PENDING')) {
+    throw new MerchantError(409, 'A refund for this order is currently pending');
+  }
+  const reversedRefundCount = priorRefunds.rows.filter((p) => p.status === 'REVERSED').length;
+  const refundKey =
+    reversedRefundCount === 0
+      ? `refund:${pr.id}`
+      : `refund:${pr.id}:retry-${reversedRefundCount}`;
+
   let refundTransfer;
   try {
     refundTransfer = await executeMerchantRefundTransfer(dbPool, {
-      idempotencyKey: `refund:${pr.id}`,
+      idempotencyKey: refundKey,
+      initiatedByUserId: merchant.owner_user_id,
       merchantAccountId: merchant.account_id,
       customerAccountId: originalPayment.from_account_id,
       amountPaise: Number(pr.amount_paise),
@@ -307,6 +344,10 @@ export async function refundPaymentRequest(dbPool, { merchant, orderId }) {
       throw new MerchantError(error.status, error.message);
     }
     throw error;
+  }
+
+  if (refundTransfer.payment?.status !== 'SUCCESS') {
+    throw new MerchantError(502, 'Refund did not complete');
   }
 
   const updatedRes = await dbPool.query(

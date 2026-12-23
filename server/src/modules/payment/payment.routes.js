@@ -23,6 +23,11 @@ export function createPaymentRouter({ dbPool, nodeEnv = process.env.NODE_ENV, on
     if (!idempotencyKey || typeof idempotencyKey !== 'string' || !idempotencyKey.trim()) {
       return res.status(400).json({ error: 'idempotencyKey is required' });
     }
+    if (/^(checkout|refund):/i.test(idempotencyKey.trim())) {
+      return res.status(400).json({
+        error: 'idempotencyKey cannot use reserved prefixes checkout: or refund:',
+      });
+    }
     if (fromAccountId !== undefined && (typeof fromAccountId !== 'string' || !UUID_RE.test(fromAccountId))) {
       return res.status(400).json({ error: 'Invalid fromAccountId' });
     }

@@ -52,7 +52,7 @@ export function createApp({
   app.use('/api/ledger', createLedgerRouter({ dbPool }));
   app.use('/api/merchants', createMerchantRouter({ dbPool }));
   app.use('/api/merchant', createMerchantApiRouter({ dbPool }));
-  app.use('/api/checkout', createCheckoutRouter({ dbPool }));
+  app.use('/api/checkout', createCheckoutRouter({ dbPool, onStopAfterDebit }));
 
   app.get('/api/events', requireAuth, (req, res) => {
     const cleanup = subscribeUserEvents(req.userId, res);

@@ -123,16 +123,29 @@ async function debitSenderToSuspense(
   try {
     await client.query('BEGIN');
 
-    // 1. Idempotency check
+    // 1. User-scoped idempotency check (must match sender, receiver, and amount)
     const existingRes = await client.query(
-      `SELECT id, idempotency_key, from_account_id, to_account_id, amount_paise, note, status, created_at, updated_at
+      `SELECT id, idempotency_key, initiated_by_user_id, from_account_id, to_account_id, amount_paise, note, status, created_at, updated_at
        FROM payments
-       WHERE idempotency_key = $1`,
-      [idempotencyKey]
+       WHERE initiated_by_user_id = $1 AND idempotency_key = $2`,
+      [userId, idempotencyKey]
     );
     if (existingRes.rows[0]) {
+      const existing = existingRes.rows[0];
+      const toRes = await client.query(`SELECT id FROM accounts WHERE vpa = $1`, [toVpa]);
+      const expectedToId = toRes.rows[0]?.id;
+      if (
+        existing.from_account_id !== senderRef.id ||
+        existing.to_account_id !== expectedToId ||
+        BigInt(existing.amount_paise) !== BigInt(amountPaise)
+      ) {
+        throw new PaymentError(
+          409,
+          'Idempotency key already used with different sender, receiver, or amount'
+        );
+      }
       await client.query('COMMIT');
-      return { payment: existingRes.rows[0], idempotentReplay: true };
+      return { payment: existing, idempotentReplay: true };
     }
 
     // 2. Lock sender, suspense, and receiver accounts in deterministic ID order
@@ -227,10 +240,10 @@ async function debitSenderToSuspense(
     );
 
     const paymentRes = await client.query(
-      `INSERT INTO payments (idempotency_key, from_account_id, to_account_id, amount_paise, note, status)
-       VALUES ($1, $2, $3, $4, $5, 'PENDING')
-       RETURNING id, idempotency_key, from_account_id, to_account_id, amount_paise, note, status, created_at, updated_at`,
-      [idempotencyKey, fromAccount.id, toAccount.id, amountPaise, note || null]
+      `INSERT INTO payments (idempotency_key, initiated_by_user_id, from_account_id, to_account_id, amount_paise, note, status)
+       VALUES ($1, $2, $3, $4, $5, $6, 'PENDING')
+       RETURNING id, idempotency_key, initiated_by_user_id, from_account_id, to_account_id, amount_paise, note, status, created_at, updated_at`,
+      [idempotencyKey, userId, fromAccount.id, toAccount.id, amountPaise, note || null]
     );
     const payment = paymentRes.rows[0];
 
@@ -264,15 +277,27 @@ async function debitSenderToSuspense(
       await client.query('ROLLBACK');
     }
 
-    if (error.code === '23505' && error.constraint === 'payments_idempotency_key_key') {
+    if (error.code === '23505' && error.constraint === 'uq_payments_user_idempotency') {
       const replayRes = await dbPool.query(
-        `SELECT id, idempotency_key, from_account_id, to_account_id, amount_paise, note, status, created_at, updated_at
+        `SELECT id, idempotency_key, initiated_by_user_id, from_account_id, to_account_id, amount_paise, note, status, created_at, updated_at
          FROM payments
-         WHERE idempotency_key = $1`,
-        [idempotencyKey]
+         WHERE initiated_by_user_id = $1 AND idempotency_key = $2`,
+        [userId, idempotencyKey]
       );
       if (replayRes.rows[0]) {
-        return { payment: replayRes.rows[0], idempotentReplay: true };
+        const existing = replayRes.rows[0];
+        const toRes = await dbPool.query(`SELECT id FROM accounts WHERE vpa = $1`, [toVpa]);
+        if (
+          existing.from_account_id !== senderRef.id ||
+          existing.to_account_id !== toRes.rows[0]?.id ||
+          BigInt(existing.amount_paise) !== BigInt(amountPaise)
+        ) {
+          throw new PaymentError(
+            409,
+            'Idempotency key already used with different sender, receiver, or amount'
+          );
+        }
+        return { payment: existing, idempotentReplay: true };
       }
     }
 
@@ -561,7 +586,7 @@ export async function executePayment(
 // Reuses the 2-step suspense transfer flow for merchant-initiated refunds (no customer PIN required)
 export async function executeMerchantRefundTransfer(
   dbPool,
-  { idempotencyKey, merchantAccountId, customerAccountId, amountPaise, note }
+  { idempotencyKey, initiatedByUserId, merchantAccountId, customerAccountId, amountPaise, note }
 ) {
   const client = await dbPool.connect();
   let paymentId;
@@ -570,10 +595,10 @@ export async function executeMerchantRefundTransfer(
     await client.query('BEGIN');
 
     const existingRes = await client.query(
-      `SELECT id, idempotency_key, from_account_id, to_account_id, amount_paise, note, status, created_at, updated_at
+      `SELECT id, idempotency_key, initiated_by_user_id, from_account_id, to_account_id, amount_paise, note, status, created_at, updated_at
        FROM payments
-       WHERE idempotency_key = $1`,
-      [idempotencyKey]
+       WHERE initiated_by_user_id = $1 AND idempotency_key = $2`,
+      [initiatedByUserId, idempotencyKey]
     );
     if (existingRes.rows[0]) {
       await client.query('COMMIT');
@@ -614,10 +639,10 @@ export async function executeMerchantRefundTransfer(
     );
 
     const payRes = await client.query(
-      `INSERT INTO payments (idempotency_key, from_account_id, to_account_id, amount_paise, note, status)
-       VALUES ($1, $2, $3, $4, $5, 'PENDING')
+      `INSERT INTO payments (idempotency_key, initiated_by_user_id, from_account_id, to_account_id, amount_paise, note, status)
+       VALUES ($1, $2, $3, $4, $5, $6, 'PENDING')
        RETURNING id`,
-      [idempotencyKey, fromAcc.id, toAcc.id, amountPaise, note || 'Merchant refund']
+      [idempotencyKey, initiatedByUserId, fromAcc.id, toAcc.id, amountPaise, note || 'Merchant refund']
     );
     paymentId = payRes.rows[0].id;
 
