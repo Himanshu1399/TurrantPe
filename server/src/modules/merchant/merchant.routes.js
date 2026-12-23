@@ -1,0 +1,76 @@
+import { Router } from 'express';
+import { requireAuth } from '../user/index.js';
+import {
+  createMerchantWithAccount,
+  findMerchantById,
+  listMerchants,
+  MerchantError,
+} from './merchant.repository.js';
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const VPA_RE = /^[a-z0-9._-]{2,50}@turrantpe$/;
+
+export function createMerchantRouter({ dbPool }) {
+  const router = Router();
+  router.use(requireAuth);
+
+  router.post('/', async (req, res) => {
+    const { businessName, mcc, vpa } = req.body || {};
+
+    if (!businessName || typeof businessName !== 'string' || !businessName.trim()) {
+      return res.status(400).json({ error: 'businessName is required' });
+    }
+    const normalizedVpa = typeof vpa === 'string' ? vpa.trim().toLowerCase() : '';
+    if (!VPA_RE.test(normalizedVpa)) {
+      return res.status(400).json({ error: 'vpa must look like shop@turrantpe' });
+    }
+
+    try {
+      const result = await createMerchantWithAccount(dbPool, {
+        ownerUserId: req.userId,
+        businessName: businessName.trim(),
+        mcc: typeof mcc === 'string' && mcc.trim() ? mcc.trim() : null,
+        vpa: normalizedVpa,
+      });
+      return res.status(201).json(result);
+    } catch (error) {
+      if (error instanceof MerchantError) {
+        return res.status(error.status).json({ error: error.message });
+      }
+      if (error.code === '23505') {
+        return res.status(409).json({ error: 'VPA is already taken' });
+      }
+      return res.status(500).json({ error: 'Failed to create merchant' });
+    }
+  });
+
+  router.get('/', async (req, res) => {
+    try {
+      const merchants = await listMerchants(dbPool, { ownerUserId: req.userId });
+      return res.json({ merchants });
+    } catch {
+      return res.status(500).json({ error: 'Failed to fetch merchants' });
+    }
+  });
+
+  router.get('/:id', async (req, res) => {
+    if (!UUID_RE.test(req.params.id)) {
+      return res.status(400).json({ error: 'Invalid merchant id' });
+    }
+
+    try {
+      const merchant = await findMerchantById(dbPool, req.params.id);
+      if (!merchant) {
+        return res.status(404).json({ error: 'Merchant not found' });
+      }
+      if (merchant.owner_user_id !== req.userId) {
+        return res.status(403).json({ error: 'Access denied' });
+      }
+      return res.json({ merchant });
+    } catch {
+      return res.status(500).json({ error: 'Failed to fetch merchant' });
+    }
+  });
+
+  return router;
+}
