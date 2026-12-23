@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" fill="none">
+  <defs>
+    <linearGradient id="tp-arrow" x1="18" y1="22" x2="102" y2="38" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#4338ca" />
+      <stop offset="55%" stop-color="#2563eb" />
+      <stop offset="100%" stop-color="#06b6d4" />
+    </linearGradient>
+    <linearGradient id="tp-bolt" x1="65" y1="30" x2="36" y2="106" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#06b6d4" />
+      <stop offset="55%" stop-color="#2563eb" />
+      <stop offset="100%" stop-color="#3730a3" />
+    </linearGradient>
+  </defs>
+
+  <!-- Top arrow forming the T crossbar -->
+  <path
+    d="M24 22H78V12L104 31L78 50V40H18L24 22Z"
+    fill="url(#tp-arrow)"
+  />
+
+  <!-- Lightning bolt forming the T stem -->
+  <path
+    d="M66 36L36 70H54L36 108L76 62H57L66 36Z"
+    fill="url(#tp-bolt)"
+  />
+
+  <!-- Orange speed accent -->
+  <path
+    d="M84 56L54 94L70 72L84 56Z"
+    fill="#f59e0b"
+  />
+</svg>

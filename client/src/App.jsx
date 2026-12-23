@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { BrowserRouter, Link, Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { History, Home, LogOut } from 'lucide-react';
 import { apiRequest } from './api.js';
 import LoginPage from './pages/LoginPage.jsx';
 import SignupPage from './pages/SignupPage.jsx';
@@ -11,6 +12,40 @@ function RequireAuthRedirect() {
   const location = useLocation();
   const next = encodeURIComponent(`${location.pathname}${location.search}`);
   return <Navigate to={`/login?next=${next}`} replace />;
+}
+
+function MobileBottomNav() {
+  const { pathname } = useLocation();
+  const isHome = pathname === '/';
+  const isHistory = pathname === '/history';
+
+  return (
+    <nav
+      aria-label="Mobile navigation"
+      className="sm:hidden fixed bottom-0 inset-x-0 z-30 border-t border-slate-200 bg-white/95 backdrop-blur"
+    >
+      <div className="mx-auto grid max-w-3xl grid-cols-2">
+        <Link
+          to="/"
+          className={`flex flex-col items-center justify-center gap-1 py-2.5 text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#00baf2] ${
+            isHome ? 'text-[#002970] border-t-2 border-[#00baf2]' : 'text-slate-500'
+          }`}
+        >
+          <Home className="h-5 w-5" />
+          <span>Home</span>
+        </Link>
+        <Link
+          to="/history"
+          className={`flex flex-col items-center justify-center gap-1 py-2.5 text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#00baf2] ${
+            isHistory ? 'text-[#002970] border-t-2 border-[#00baf2]' : 'text-slate-500'
+          }`}
+        >
+          <History className="h-5 w-5" />
+          <span>History</span>
+        </Link>
+      </div>
+    </nav>
+  );
 }
 
 export default function App() {
@@ -146,90 +181,98 @@ export default function App() {
 
   return (
     <BrowserRouter>
-      <div className="min-h-screen bg-slate-950 text-slate-100">
-        <header className="border-b border-slate-800 bg-slate-900/80 backdrop-blur">
-          <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-4 px-6 py-4">
-            <Link to="/" className="flex items-center gap-3">
-              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-indigo-600 font-bold text-white">
-                T₹
-              </div>
-              <div>
+      <div className="min-h-screen bg-slate-50 text-slate-900 overflow-x-hidden">
+        <header className="sticky top-0 z-30 border-b border-[#001d52] bg-[#002970] text-white shadow-sm">
+          <div className="mx-auto flex max-w-3xl items-center justify-between gap-3 px-4 py-3.5 sm:px-6">
+            <Link
+              to="/"
+              className="flex min-w-0 items-center gap-2.5 rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00baf2]"
+            >
+              <img
+                src="/logo.svg"
+                alt="TurrantPe"
+                className="h-9 w-9 shrink-0 rounded-xl bg-white p-1 shadow-sm"
+              />
+              <div className="min-w-0">
                 <div className="flex items-center gap-2">
-                  <h1 className="text-lg font-bold text-white">TurrantPe</h1>
-                  <span className="rounded bg-indigo-500/20 px-2 py-0.5 text-[11px] font-medium text-indigo-300">
+                  <h1 className="truncate text-lg font-bold tracking-tight text-white">
+                    Turrant<span className="text-[#00baf2]">Pe</span>
+                  </h1>
+                  <span className="hidden xs:inline-block rounded-full bg-white/15 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-sky-100">
                     Simulator
                   </span>
                 </div>
-                <p className="text-xs text-slate-400">
-                  Learning-only UPI simulator · No real money or banks
+                <p className="truncate text-[11px] text-sky-200">
+                  UPI Learning Simulator · No real money
                 </p>
               </div>
             </Link>
 
-            <div className="flex items-center gap-3">
+            <div className="flex shrink-0 items-center gap-2">
+              {user ? (
+                <div className="hidden sm:flex items-center gap-2">
+                  <Link
+                    to="/"
+                    className="rounded-lg bg-white/10 px-3 py-1.5 text-xs font-semibold text-white hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00baf2]"
+                  >
+                    Home
+                  </Link>
+                  <Link
+                    to="/history"
+                    className="rounded-lg bg-[#00baf2] px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-sky-300 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                  >
+                    History
+                  </Link>
+                </div>
+              ) : null}
+
               <span
-                className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ${
+                className={`hidden sm:inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-[11px] font-medium ${
                   health.loading
-                    ? 'bg-slate-800 text-slate-300'
+                    ? 'bg-white/10 text-sky-100'
                     : health.ok
-                      ? 'border border-emerald-500/30 bg-emerald-500/15 text-emerald-300'
-                      : 'border border-rose-500/30 bg-rose-500/15 text-rose-300'
+                      ? 'bg-emerald-500/20 text-emerald-100'
+                      : 'bg-rose-500/20 text-rose-100'
                 }`}
               >
                 <span
                   className={`h-1.5 w-1.5 rounded-full ${
-                    health.loading
-                      ? 'bg-slate-400'
-                      : health.ok
-                        ? 'bg-emerald-400'
-                        : 'bg-rose-400'
+                    health.loading ? 'bg-sky-200' : health.ok ? 'bg-emerald-400' : 'bg-rose-400'
                   }`}
                 />
-                {health.loading ? 'Checking' : health.ok ? 'DB Online' : 'DB Offline'}
+                {health.loading ? 'Checking' : health.ok ? 'Online' : 'Offline'}
               </span>
 
               {user ? (
-                <div className="flex items-center gap-3">
-                  <Link
-                    to="/"
-                    className="rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-800 hover:text-white"
-                  >
-                    Dashboard
-                  </Link>
-                  <Link
-                    to="/history"
-                    className="rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-800 hover:text-white"
-                  >
-                    History
-                  </Link>
-                  <span className="text-sm text-slate-300">{user.full_name}</span>
-                  <button
-                    type="button"
-                    onClick={handleLogout}
-                    className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium text-slate-200 hover:bg-slate-700 cursor-pointer"
-                  >
-                    Log Out
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  aria-label="Log out"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-white/25 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-white/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00baf2] cursor-pointer"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                  <span className="hidden sm:inline">Log Out</span>
+                </button>
               ) : null}
             </div>
           </div>
         </header>
 
-        <main className="mx-auto max-w-5xl px-6 py-8">
+        <main className={`mx-auto max-w-3xl px-4 py-6 sm:px-6 ${user ? 'pb-24 sm:pb-8' : 'pb-8'}`}>
           {banner ? (
             <div
-              className={`mb-6 flex items-center justify-between rounded-xl border px-4 py-3 text-sm ${
+              role="status"
+              className={`mb-6 flex items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-sm shadow-xs ${
                 banner.type === 'success'
-                  ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-200'
-                  : 'border-rose-500/30 bg-rose-500/10 text-rose-200'
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                  : 'border-rose-200 bg-rose-50 text-rose-900'
               }`}
             >
-              <span>{banner.text}</span>
+              <span className="min-w-0 break-words">{banner.text}</span>
               <button
                 type="button"
                 onClick={() => setBanner(null)}
-                className="text-xs opacity-75 hover:opacity-100 cursor-pointer"
+                className="shrink-0 rounded-md px-2 py-1 text-xs font-semibold opacity-80 hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00baf2] cursor-pointer"
               >
                 Dismiss
               </button>
@@ -237,7 +280,7 @@ export default function App() {
           ) : null}
 
           {sessionLoading ? (
-            <div className="py-20 text-center text-sm text-slate-400">Loading your wallet...</div>
+            <div className="py-20 text-center text-sm text-slate-600">Loading your wallet...</div>
           ) : (
             <Routes>
               <Route
@@ -270,6 +313,8 @@ export default function App() {
                       selectedAccountId={selectedAccountId}
                       onSelectAccount={setSelectedAccountId}
                       directory={directory}
+                      ledgerEntries={ledgerEntries}
+                      liveTick={liveTick}
                       merchants={merchants}
                       onRefreshSession={loadSession}
                       onNotify={notify}
@@ -315,6 +360,8 @@ export default function App() {
             </Routes>
           )}
         </main>
+
+        {user ? <MobileBottomNav /> : null}
       </div>
     </BrowserRouter>
   );

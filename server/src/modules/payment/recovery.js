@@ -3,7 +3,7 @@ import {
   reversePendingPayment,
 } from './payment.repository.js';
 import { getChaosState } from '../dev/chaos.js';
-import { deliverWebhook } from '../merchant/webhooks.js';
+import { deliverWebhook, retryPendingWebhooks } from '../merchant/webhooks.js';
 
 async function syncPaymentRequestAndWebhook(dbPool, payment) {
   if (!payment || payment.status !== 'SUCCESS' || !payment.idempotency_key) {
@@ -16,7 +16,7 @@ async function syncPaymentRequestAndWebhook(dbPool, payment) {
     const prRes = await dbPool.query(
       `UPDATE payment_requests
        SET status = 'PAID', payment_id = $1, updated_at = NOW()
-       WHERE id = $2 AND status = 'PENDING'
+       WHERE id = $2 AND status IN ('PENDING', 'PROCESSING')
        RETURNING id, merchant_id, order_id, amount_paise, status, payment_id`,
       [payment.id, requestId]
     );
@@ -79,7 +79,7 @@ async function syncPaymentRequestAndWebhook(dbPool, payment) {
 
 export async function recoverPendingPayments(
   dbPool,
-  { staleAfterMs = 15000, nodeEnv = process.env.NODE_ENV } = {}
+  { staleAfterMs = 15000, enableChaos = process.env.ENABLE_CHAOS === 'true' } = {}
 ) {
   const { rows } = await dbPool.query(
     `SELECT id
@@ -93,7 +93,7 @@ export async function recoverPendingPayments(
 
   let settled = 0;
   let reversed = 0;
-  const chaos = nodeEnv !== 'production' ? getChaosState() : {};
+  const chaos = enableChaos ? getChaosState() : {};
 
   for (const row of rows) {
     try {
@@ -120,14 +120,20 @@ export function startRecoveryJob(
   dbPool,
   { intervalMs = 10000, staleAfterMs = 15000 } = {}
 ) {
-  // Run immediately on startup to resolve any PENDING payments from before a restart
+  // Run immediately on startup to resolve any PENDING payments & webhooks from before a restart
   recoverPendingPayments(dbPool, { staleAfterMs: 0 }).catch((err) => {
     console.error('Startup payment recovery error:', err.message);
+  });
+  retryPendingWebhooks(dbPool).catch((err) => {
+    console.error('Startup webhook retry error:', err.message);
   });
 
   const timer = setInterval(() => {
     recoverPendingPayments(dbPool, { staleAfterMs }).catch((err) => {
       console.error('Periodic payment recovery error:', err.message);
+    });
+    retryPendingWebhooks(dbPool).catch((err) => {
+      console.error('Periodic webhook retry error:', err.message);
     });
   }, intervalMs);
 

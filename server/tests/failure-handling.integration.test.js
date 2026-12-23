@@ -87,6 +87,7 @@ before(async () => {
 
   const app = createApp({
     dbPool: pool,
+    enableChaos: true,
     authRateLimitMax: 50,
     onStopAfterDebit: async () => {
       stopHookCalled = true;
@@ -329,8 +330,8 @@ test('Failure 5 & 6: Slow response records Money Trail step, and /api/dev/chaos 
   const trail = await trailRes.json();
   assert.equal(trail.events.some((e) => e.step === 'CREDIT_BANK_SLOW'), true);
 
-  // Production hides /api/dev/chaos
-  const prodApp = createApp({ dbPool: pool, nodeEnv: 'production' });
+  // Chaos disabled by default when ENABLE_CHAOS != true
+  const prodApp = createApp({ dbPool: pool, enableChaos: false });
   const prodServer = prodApp.listen(0);
   try {
     const prodUrl = `http://127.0.0.1:${prodServer.address().port}`;

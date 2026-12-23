@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { requireAuth } from '../user/index.js';
+import { validateWebhookUrl } from './urlSafety.js';
 import {
   createMerchantWithAccount,
   findMerchantById,
@@ -11,7 +12,7 @@ import {
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const VPA_RE = /^[a-z0-9._-]{2,50}@turrantpe$/;
 
-export function createMerchantRouter({ dbPool }) {
+export function createMerchantRouter({ dbPool, nodeEnv = process.env.NODE_ENV } = {}) {
   const router = Router();
   router.use(requireAuth);
 
@@ -77,16 +78,32 @@ export function createMerchantRouter({ dbPool }) {
     if (!UUID_RE.test(req.params.id)) {
       return res.status(400).json({ error: 'Invalid merchant id' });
     }
-    const { webhookUrl } = req.body || {};
-    if (webhookUrl !== undefined && webhookUrl !== null && typeof webhookUrl !== 'string') {
-      return res.status(400).json({ error: 'Invalid webhookUrl' });
+    const { webhookUrl, redirectUrl } = req.body || {};
+
+    let safeWebhookUrl = null;
+    if (typeof webhookUrl === 'string' && webhookUrl.trim()) {
+      const check = validateWebhookUrl(webhookUrl.trim(), { nodeEnv });
+      if (!check.valid) {
+        return res.status(400).json({ error: check.error });
+      }
+      safeWebhookUrl = check.url;
+    }
+
+    let safeRedirectUrl = null;
+    if (typeof redirectUrl === 'string' && redirectUrl.trim()) {
+      const check = validateWebhookUrl(redirectUrl.trim(), { nodeEnv });
+      if (!check.valid) {
+        return res.status(400).json({ error: check.error.replace('Webhook URL', 'redirectUrl') });
+      }
+      safeRedirectUrl = check.url;
     }
 
     try {
       const credentials = await generateMerchantCredentials(dbPool, {
         merchantId: req.params.id,
         ownerUserId: req.userId,
-        webhookUrl: typeof webhookUrl === 'string' && webhookUrl.trim() ? webhookUrl.trim() : null,
+        webhookUrl: safeWebhookUrl,
+        redirectUrl: safeRedirectUrl,
       });
       return res.json({ credentials });
     } catch (error) {

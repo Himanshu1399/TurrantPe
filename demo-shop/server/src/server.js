@@ -65,6 +65,7 @@ app.post('/api/orders', async (req, res) => {
         amountPaise: item.pricePaise,
         expiresInSeconds: 900,
         note: item.name,
+        redirectUrl: `${SHOP_CLIENT_URL}/?orderId=${orderId}`,
       }),
     });
 
@@ -73,8 +74,7 @@ app.post('/api/orders', async (req, res) => {
       return res.status(tpRes.status).json({ error: data.error || 'TurrantPe request failed' });
     }
 
-    const redirectUrl = encodeURIComponent(`${SHOP_CLIENT_URL}/?orderId=${orderId}`);
-    const checkoutUrl = `${data.checkoutUrl}?redirectUrl=${redirectUrl}`;
+    const checkoutUrl = data.checkoutUrl;
 
     const order = {
       orderId,

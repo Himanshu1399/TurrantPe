@@ -201,9 +201,13 @@ async function debitSenderToSuspense(
 
       const lockRes = await dbPool.query(
         `UPDATE users
-         SET pin_failed_attempts = pin_failed_attempts + 1,
+         SET pin_failed_attempts = CASE
+               WHEN pin_locked_until IS NOT NULL AND pin_locked_until <= NOW() THEN 1
+               ELSE pin_failed_attempts + 1
+             END,
              pin_locked_until = CASE
-               WHEN pin_failed_attempts + 1 >= 3 THEN NOW() + INTERVAL '15 minutes'
+               WHEN (CASE WHEN pin_locked_until IS NOT NULL AND pin_locked_until <= NOW() THEN 1 ELSE pin_failed_attempts + 1 END) >= 3
+                 THEN NOW() + INTERVAL '15 minutes'
                ELSE NULL
              END
          WHERE id = $1
@@ -486,7 +490,17 @@ export async function reversePendingPayment(dbPool, paymentId, reason = 'Credit 
 
 export async function executePayment(
   dbPool,
-  { idempotencyKey, userId, fromAccountId, toVpa, amountPaise, pin, note, nodeEnv = process.env.NODE_ENV, onStopAfterDebit }
+  {
+    idempotencyKey,
+    userId,
+    fromAccountId,
+    toVpa,
+    amountPaise,
+    pin,
+    note,
+    enableChaos = process.env.ENABLE_CHAOS === 'true',
+    onStopAfterDebit,
+  }
 ) {
   const step1 = await debitSenderToSuspense(dbPool, {
     idempotencyKey,
@@ -503,7 +517,7 @@ export async function executePayment(
   }
 
   const { payment } = step1;
-  const chaos = nodeEnv !== 'production' ? getChaosState() : {};
+  const chaos = enableChaos ? getChaosState() : {};
 
   // Chaos: simulate server crash/stop right after Step 1 commits
   if (chaos.stopAfterDebit) {

@@ -6,6 +6,7 @@ export {
 export {
   AUTH_COOKIE_NAME,
   clearAuthCookie,
+  getJwtSecret,
   requireAuth,
   setAuthCookie,
   signAuthToken,

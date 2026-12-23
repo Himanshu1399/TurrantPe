@@ -321,3 +321,41 @@ test('Auth 6 & 7: Rate limiting blocks brute-force login, and users cannot depos
     await new Promise((resolve) => limitedServer.close(resolve));
   }
 });
+
+test('Auth 8: Check balance requires valid 4-digit UPI PIN', async () => {
+  const signupRes = await fetch(`${baseUrl}/api/auth/signup`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      fullName: 'Balance User',
+      phone: '9888888890',
+      password: 'password123',
+      pin: '2580',
+      vpa: 'bal@turrantpe',
+    }),
+  });
+  const cookie = signupRes.headers.get('set-cookie').split(';')[0];
+  const { account } = await signupRes.json();
+
+  await fetch(`${baseUrl}/api/accounts/${account.id}/deposit`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: cookie },
+    body: JSON.stringify({ amountPaise: 12300 }),
+  });
+
+  const wrongPin = await fetch(`${baseUrl}/api/accounts/${account.id}/check-balance`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: cookie },
+    body: JSON.stringify({ pin: '0000' }),
+  });
+  assert.equal(wrongPin.status, 401);
+
+  const okPin = await fetch(`${baseUrl}/api/accounts/${account.id}/check-balance`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: cookie },
+    body: JSON.stringify({ pin: '2580' }),
+  });
+  assert.equal(okPin.status, 200);
+  const balBody = await okPin.json();
+  assert.equal(balBody.balancePaise, '12300');
+});

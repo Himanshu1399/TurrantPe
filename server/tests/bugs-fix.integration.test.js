@@ -84,7 +84,7 @@ before(async () => {
     log: () => {},
   });
 
-  const app = createApp({ dbPool: pool, authRateLimitMax: 50 });
+  const app = createApp({ dbPool: pool, enableChaos: true, authRateLimitMax: 50 });
   server = app.listen(0);
   baseUrl = `http://127.0.0.1:${server.address().port}`;
 });
@@ -288,6 +288,7 @@ test('Bug 3: Recovery job updates payment_request to PAID and sends webhook when
     // Simulate a server crash right after Step 1 during checkout
     const appWithStop = createApp({
       dbPool: pool,
+      enableChaos: true,
       authRateLimitMax: 50,
       onStopAfterDebit: async () => {},
     });
@@ -323,4 +324,71 @@ test('Bug 3: Recovery job updates payment_request to PAID and sends webhook when
   } finally {
     await new Promise((resolve) => whServer.close(resolve));
   }
+});
+
+test('Bug 4: Concurrent approvals by two different buyers on the same checkout only charge one buyer and pay merchant once', async () => {
+  const owner = await signupAndFund(baseUrl, {
+    fullName: 'Owner 4',
+    phone: '9555555508',
+    vpa: 'own4@turrantpe',
+  });
+  const buyer1 = await signupAndFund(baseUrl, {
+    fullName: 'Buyer 1',
+    phone: '9555555509',
+    vpa: 'buy1@turrantpe',
+    depositPaise: 20000,
+  });
+  const buyer2 = await signupAndFund(baseUrl, {
+    fullName: 'Buyer 2',
+    phone: '9555555510',
+    vpa: 'buy2@turrantpe',
+    depositPaise: 20000,
+  });
+
+  const mRes = await fetch(`${baseUrl}/api/merchants`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: owner.cookie },
+    body: JSON.stringify({ businessName: 'Concurrent Shop', vpa: 'concshop@turrantpe' }),
+  });
+  const { merchant, account: merchantAccount } = await mRes.json();
+
+  const credRes = await fetch(`${baseUrl}/api/merchants/${merchant.id}/credentials`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: owner.cookie },
+    body: JSON.stringify({}),
+  });
+  const { credentials } = await credRes.json();
+
+  const prRes = await fetch(`${baseUrl}/api/merchant/payment-requests`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-api-key': credentials.apiKey },
+    body: JSON.stringify({ orderId: 'ORD-CONC-BUYERS', amountPaise: 5000, expiresInSeconds: 600 }),
+  });
+  const { paymentRequest } = await prRes.json();
+
+  // Both buyers approve the exact same checkout simultaneously
+  const [r1, r2] = await Promise.all([
+    fetch(`${baseUrl}/api/checkout/${paymentRequest.id}/approve`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: buyer1.cookie },
+      body: JSON.stringify({ pin: '1234' }),
+    }),
+    fetch(`${baseUrl}/api/checkout/${paymentRequest.id}/approve`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: buyer2.cookie },
+      body: JSON.stringify({ pin: '1234' }),
+    }),
+  ]);
+
+  const statuses = [r1.status, r2.status].sort();
+  assert.deepEqual(statuses, [200, 409]);
+
+  const b1Bal = await pool.query('SELECT balance_paise FROM accounts WHERE id = $1', [buyer1.account.id]);
+  const b2Bal = await pool.query('SELECT balance_paise FROM accounts WHERE id = $1', [buyer2.account.id]);
+  const merchBal = await pool.query('SELECT balance_paise FROM accounts WHERE id = $1', [merchantAccount.id]);
+
+  // Exactly one buyer was debited 5000, the other still has 20000, and merchant received 5000 once
+  const buyerBalances = [b1Bal.rows[0].balance_paise, b2Bal.rows[0].balance_paise].sort();
+  assert.deepEqual(buyerBalances, ['15000', '20000']);
+  assert.equal(merchBal.rows[0].balance_paise, '5000');
 });

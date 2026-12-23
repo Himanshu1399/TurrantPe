@@ -86,7 +86,7 @@ export async function listMerchants(dbPool, { ownerUserId } = {}) {
 
 export async function generateMerchantCredentials(
   dbPool,
-  { merchantId, ownerUserId, webhookUrl }
+  { merchantId, ownerUserId, webhookUrl, redirectUrl }
 ) {
   const apiKey = `tp_live_${crypto.randomBytes(24).toString('hex')}`;
   const apiKeyPrefix = apiKey.slice(0, 14);
@@ -98,10 +98,19 @@ export async function generateMerchantCredentials(
      SET api_key_prefix = $1,
          api_key_hash = $2,
          webhook_url = COALESCE($3, webhook_url),
-         webhook_secret = $4
-     WHERE id = $5 AND owner_user_id = $6
-     RETURNING id, business_name, api_key_prefix, webhook_url`,
-    [apiKeyPrefix, apiKeyHash, webhookUrl || null, webhookSecret, merchantId, ownerUserId]
+         redirect_url = COALESCE($4, redirect_url),
+         webhook_secret = $5
+     WHERE id = $6 AND owner_user_id = $7
+     RETURNING id, business_name, api_key_prefix, webhook_url, redirect_url`,
+    [
+      apiKeyPrefix,
+      apiKeyHash,
+      webhookUrl || null,
+      redirectUrl || null,
+      webhookSecret,
+      merchantId,
+      ownerUserId,
+    ]
   );
 
   if (!rows[0]) {
@@ -114,6 +123,7 @@ export async function generateMerchantCredentials(
     apiKey, // Shown once!
     apiKeyPrefix: rows[0].api_key_prefix,
     webhookUrl: rows[0].webhook_url,
+    redirectUrl: rows[0].redirect_url,
     webhookSecret,
   };
 }
@@ -122,7 +132,7 @@ export async function findMerchantByApiKey(dbPool, apiKey) {
   if (!apiKey || typeof apiKey !== 'string') return null;
   const apiKeyHash = hashApiKey(apiKey.trim());
   const { rows } = await dbPool.query(
-    `SELECT m.id, m.owner_user_id, m.business_name, m.status, m.webhook_url, m.webhook_secret,
+    `SELECT m.id, m.owner_user_id, m.business_name, m.status, m.webhook_url, m.redirect_url, m.webhook_secret,
             a.id AS account_id, a.vpa
      FROM merchants m
      JOIN accounts a ON a.merchant_id = m.id
@@ -135,14 +145,14 @@ export async function findMerchantByApiKey(dbPool, apiKey) {
 
 export async function createPaymentRequest(
   dbPool,
-  { merchantId, orderId, amountPaise, expiresInSeconds = 900, note }
+  { merchantId, orderId, amountPaise, expiresInSeconds = 900, note, redirectUrl }
 ) {
   try {
     const { rows } = await dbPool.query(
-      `INSERT INTO payment_requests (merchant_id, order_id, amount_paise, note, expires_at)
-       VALUES ($1, $2, $3, $4, NOW() + ($5::int * INTERVAL '1 second'))
-       RETURNING id, merchant_id, order_id, amount_paise, note, status, payment_id, refund_payment_id, expires_at, created_at`,
-      [merchantId, orderId, amountPaise, note || null, expiresInSeconds]
+      `INSERT INTO payment_requests (merchant_id, order_id, amount_paise, note, redirect_url, expires_at)
+       VALUES ($1, $2, $3, $4, $5, NOW() + ($6::int * INTERVAL '1 second'))
+       RETURNING id, merchant_id, order_id, amount_paise, note, redirect_url, status, payment_id, refund_payment_id, expires_at, created_at`,
+      [merchantId, orderId, amountPaise, note || null, redirectUrl || null, expiresInSeconds]
     );
     return rows[0];
   } catch (error) {
@@ -176,7 +186,7 @@ export async function findPaymentRequestByOrderId(dbPool, { merchantId, orderId 
 
 export async function findPaymentRequestForCheckout(dbPool, requestId) {
   const { rows } = await dbPool.query(
-    `SELECT pr.id, pr.merchant_id, pr.order_id, pr.amount_paise, pr.note, pr.status,
+    `SELECT pr.id, pr.merchant_id, pr.order_id, pr.amount_paise, pr.note, pr.redirect_url, pr.status,
             pr.payment_id, pr.expires_at, pr.created_at,
             m.business_name, m.webhook_url, m.webhook_secret,
             a.vpa AS merchant_vpa
@@ -202,18 +212,29 @@ export async function findPaymentRequestForCheckout(dbPool, requestId) {
 
 export async function approveCheckoutRequest(
   dbPool,
-  { requestId, userId, fromAccountId, pin, onStopAfterDebit }
+  { requestId, userId, fromAccountId, pin, enableChaos = process.env.ENABLE_CHAOS === 'true', onStopAfterDebit }
 ) {
+  // Atomically claim the PENDING request as PROCESSING so two buyers cannot approve concurrently
+  const claimRes = await dbPool.query(
+    `UPDATE payment_requests
+     SET status = 'PROCESSING', updated_at = NOW()
+     WHERE id = $1 AND status = 'PENDING' AND expires_at > NOW()
+     RETURNING id`,
+    [requestId]
+  );
+
+  if (!claimRes.rows[0]) {
+    const current = await findPaymentRequestForCheckout(dbPool, requestId);
+    if (!current) {
+      throw new MerchantError(404, 'Payment request not found');
+    }
+    if (current.status === 'EXPIRED') {
+      throw new MerchantError(410, 'Payment request has expired');
+    }
+    throw new MerchantError(409, `Payment request is already ${current.status}`);
+  }
+
   const reqRow = await findPaymentRequestForCheckout(dbPool, requestId);
-  if (!reqRow) {
-    throw new MerchantError(404, 'Payment request not found');
-  }
-  if (reqRow.status === 'EXPIRED') {
-    throw new MerchantError(410, 'Payment request has expired');
-  }
-  if (reqRow.status !== 'PENDING') {
-    throw new MerchantError(409, `Payment request is already ${reqRow.status}`);
-  }
 
   // Check prior attempts for this checkout request
   const priorRes = await dbPool.query(
@@ -233,16 +254,27 @@ export async function approveCheckoutRequest(
       ? `checkout:${reqRow.id}`
       : `checkout:${reqRow.id}:retry-${reversedCount}`;
 
-  const transfer = await executePayment(dbPool, {
-    idempotencyKey,
-    userId,
-    fromAccountId,
-    toVpa: reqRow.merchant_vpa,
-    amountPaise: Number(reqRow.amount_paise),
-    pin,
-    note: reqRow.note || `Order ${reqRow.order_id}`,
-    onStopAfterDebit,
-  });
+  let transfer;
+  try {
+    transfer = await executePayment(dbPool, {
+      idempotencyKey,
+      userId,
+      fromAccountId,
+      toVpa: reqRow.merchant_vpa,
+      amountPaise: Number(reqRow.amount_paise),
+      pin,
+      note: reqRow.note || `Order ${reqRow.order_id}`,
+      enableChaos,
+      onStopAfterDebit,
+    });
+  } catch (error) {
+    // Release claim back to PENDING on failure/reversal so the user can retry
+    await dbPool.query(
+      `UPDATE payment_requests SET status = 'PENDING', updated_at = NOW() WHERE id = $1 AND status = 'PROCESSING'`,
+      [reqRow.id]
+    );
+    throw error;
+  }
 
   if (transfer.payment?.status !== 'SUCCESS') {
     return { paymentRequest: reqRow, payment: transfer.payment };
@@ -251,7 +283,7 @@ export async function approveCheckoutRequest(
   const updatedRes = await dbPool.query(
     `UPDATE payment_requests
      SET status = 'PAID', payment_id = $1, updated_at = NOW()
-     WHERE id = $2 AND status = 'PENDING'
+     WHERE id = $2 AND status = 'PROCESSING'
      RETURNING id, merchant_id, order_id, amount_paise, note, status, payment_id, expires_at, updated_at`,
     [transfer.payment.id, reqRow.id]
   );

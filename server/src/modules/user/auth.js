@@ -3,8 +3,12 @@ import jwt from 'jsonwebtoken';
 export const AUTH_COOKIE_NAME = 'turrantpe_token';
 const TOKEN_TTL_SECONDS = 60 * 60 * 24 * 7; // 7 days
 
-function getJwtSecret() {
-  return process.env.JWT_SECRET || 'turrantpe-dev-jwt-secret';
+export function getJwtSecret() {
+  const secret = process.env.JWT_SECRET;
+  if (!secret || !secret.trim()) {
+    throw new Error('JWT_SECRET environment variable is required');
+  }
+  return secret;
 }
 
 export function signAuthToken(payload) {

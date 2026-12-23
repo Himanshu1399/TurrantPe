@@ -13,7 +13,11 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const VPA_RE = /^[a-z0-9._-]{2,50}@turrantpe$/;
 const PIN_RE = /^\d{4}$/;
 
-export function createPaymentRouter({ dbPool, nodeEnv = process.env.NODE_ENV, onStopAfterDebit } = {}) {
+export function createPaymentRouter({
+  dbPool,
+  enableChaos = process.env.ENABLE_CHAOS === 'true',
+  onStopAfterDebit,
+} = {}) {
   const router = Router();
   router.use(requireAuth);
 
@@ -51,7 +55,7 @@ export function createPaymentRouter({ dbPool, nodeEnv = process.env.NODE_ENV, on
         amountPaise,
         pin,
         note: typeof note === 'string' && note.trim() ? note.trim() : null,
-        nodeEnv,
+        enableChaos,
         onStopAfterDebit,
       });
 

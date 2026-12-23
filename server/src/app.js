@@ -2,7 +2,7 @@ import express from 'express';
 import cors from 'cors';
 import cookieParser from 'cookie-parser';
 import { pool as defaultPool } from './db/pool.js';
-import { requireAuth } from './modules/user/index.js';
+import { getJwtSecret, requireAuth } from './modules/user/index.js';
 import { createAuthRouter } from './modules/auth/auth.routes.js';
 import { createAccountRouter } from './modules/account/index.js';
 import { createPaymentRouter } from './modules/payment/index.js';
@@ -16,9 +16,11 @@ import { subscribeUserEvents } from './modules/events/realtime.js';
 export function createApp({
   dbPool = defaultPool,
   nodeEnv = process.env.NODE_ENV || 'development',
+  enableChaos = process.env.ENABLE_CHAOS === 'true',
   authRateLimitMax = 15,
   onStopAfterDebit,
 } = {}) {
+  getJwtSecret();
   const app = express();
 
   app.use(
@@ -48,18 +50,18 @@ export function createApp({
 
   app.use('/api/auth', createAuthRouter({ dbPool, authRateLimitMax }));
   app.use('/api/accounts', createAccountRouter({ dbPool }));
-  app.use('/api/payments', createPaymentRouter({ dbPool, nodeEnv, onStopAfterDebit }));
+  app.use('/api/payments', createPaymentRouter({ dbPool, enableChaos, onStopAfterDebit }));
   app.use('/api/ledger', createLedgerRouter({ dbPool }));
-  app.use('/api/merchants', createMerchantRouter({ dbPool }));
-  app.use('/api/merchant', createMerchantApiRouter({ dbPool }));
-  app.use('/api/checkout', createCheckoutRouter({ dbPool, onStopAfterDebit }));
+  app.use('/api/merchants', createMerchantRouter({ dbPool, nodeEnv }));
+  app.use('/api/merchant', createMerchantApiRouter({ dbPool, nodeEnv }));
+  app.use('/api/checkout', createCheckoutRouter({ dbPool, enableChaos, onStopAfterDebit }));
 
   app.get('/api/events', requireAuth, (req, res) => {
     const cleanup = subscribeUserEvents(req.userId, res);
     req.on('close', cleanup);
   });
 
-  if (nodeEnv !== 'production') {
+  if (enableChaos) {
     app.use('/api/dev', createChaosRouter());
   }
 
