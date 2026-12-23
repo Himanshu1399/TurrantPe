@@ -3,6 +3,7 @@ import { requireAuth } from '../user/index.js';
 import {
   createMerchantWithAccount,
   findMerchantById,
+  generateMerchantCredentials,
   listMerchants,
   MerchantError,
 } from './merchant.repository.js';
@@ -69,6 +70,30 @@ export function createMerchantRouter({ dbPool }) {
       return res.json({ merchant });
     } catch {
       return res.status(500).json({ error: 'Failed to fetch merchant' });
+    }
+  });
+
+  router.post('/:id/credentials', async (req, res) => {
+    if (!UUID_RE.test(req.params.id)) {
+      return res.status(400).json({ error: 'Invalid merchant id' });
+    }
+    const { webhookUrl } = req.body || {};
+    if (webhookUrl !== undefined && webhookUrl !== null && typeof webhookUrl !== 'string') {
+      return res.status(400).json({ error: 'Invalid webhookUrl' });
+    }
+
+    try {
+      const credentials = await generateMerchantCredentials(dbPool, {
+        merchantId: req.params.id,
+        ownerUserId: req.userId,
+        webhookUrl: typeof webhookUrl === 'string' && webhookUrl.trim() ? webhookUrl.trim() : null,
+      });
+      return res.json({ credentials });
+    } catch (error) {
+      if (error instanceof MerchantError) {
+        return res.status(error.status).json({ error: error.message });
+      }
+      return res.status(500).json({ error: 'Failed to generate credentials' });
     }
   });
 

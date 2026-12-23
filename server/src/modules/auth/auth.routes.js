@@ -121,7 +121,8 @@ export function createAuthRouter({ dbPool, authRateLimitMax = 15 } = {}) {
           [user.id]
         ),
         dbPool.query(
-          `SELECT m.id, m.owner_user_id, m.business_name, m.mcc, m.status, m.created_at,
+          `SELECT m.id, m.owner_user_id, m.business_name, m.mcc, m.status,
+                  m.api_key_prefix, m.webhook_url, m.created_at,
                   a.id AS account_id, a.vpa, a.balance_paise
            FROM merchants m
            LEFT JOIN accounts a ON a.merchant_id = m.id

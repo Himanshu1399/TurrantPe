@@ -1,8 +1,21 @@
+import crypto from 'node:crypto';
+import {
+  executeMerchantRefundTransfer,
+  executePayment,
+  PaymentError,
+} from '../payment/payment.repository.js';
+import { deliverWebhook } from './webhooks.js';
+
 class MerchantError extends Error {
-  constructor(status, message) {
+  constructor(status, message, extra = {}) {
     super(message);
     this.status = status;
+    Object.assign(this, extra);
   }
+}
+
+export function hashApiKey(apiKey) {
+  return crypto.createHash('sha256').update(apiKey).digest('hex');
 }
 
 export async function createMerchantWithAccount(
@@ -46,7 +59,8 @@ export async function createMerchantWithAccount(
 
 export async function findMerchantById(dbPool, id) {
   const { rows } = await dbPool.query(
-    `SELECT m.id, m.owner_user_id, m.business_name, m.mcc, m.status, m.created_at,
+    `SELECT m.id, m.owner_user_id, m.business_name, m.mcc, m.status,
+            m.api_key_prefix, m.webhook_url, m.created_at,
             a.id AS account_id, a.vpa, a.balance_paise
      FROM merchants m
      LEFT JOIN accounts a ON a.merchant_id = m.id
@@ -57,28 +71,267 @@ export async function findMerchantById(dbPool, id) {
 }
 
 export async function listMerchants(dbPool, { ownerUserId } = {}) {
-  if (ownerUserId) {
-    const { rows } = await dbPool.query(
-      `SELECT m.id, m.owner_user_id, m.business_name, m.mcc, m.status, m.created_at,
-              a.id AS account_id, a.vpa, a.balance_paise
-       FROM merchants m
-       LEFT JOIN accounts a ON a.merchant_id = m.id
-       WHERE m.owner_user_id = $1
-       ORDER BY m.created_at DESC`,
-      [ownerUserId]
-    );
-    return rows;
-  }
-
   const { rows } = await dbPool.query(
-    `SELECT m.id, m.owner_user_id, m.business_name, m.mcc, m.status, m.created_at,
+    `SELECT m.id, m.owner_user_id, m.business_name, m.mcc, m.status,
+            m.api_key_prefix, m.webhook_url, m.created_at,
             a.id AS account_id, a.vpa, a.balance_paise
      FROM merchants m
      LEFT JOIN accounts a ON a.merchant_id = m.id
-     ORDER BY m.created_at DESC
-     LIMIT 50`
+     WHERE m.owner_user_id = $1
+     ORDER BY m.created_at DESC`,
+    [ownerUserId]
   );
   return rows;
+}
+
+export async function generateMerchantCredentials(
+  dbPool,
+  { merchantId, ownerUserId, webhookUrl }
+) {
+  const apiKey = `tp_live_${crypto.randomBytes(24).toString('hex')}`;
+  const apiKeyPrefix = apiKey.slice(0, 14);
+  const apiKeyHash = hashApiKey(apiKey);
+  const webhookSecret = `whsec_${crypto.randomBytes(24).toString('hex')}`;
+
+  const { rows } = await dbPool.query(
+    `UPDATE merchants
+     SET api_key_prefix = $1,
+         api_key_hash = $2,
+         webhook_url = COALESCE($3, webhook_url),
+         webhook_secret = $4
+     WHERE id = $5 AND owner_user_id = $6
+     RETURNING id, business_name, api_key_prefix, webhook_url`,
+    [apiKeyPrefix, apiKeyHash, webhookUrl || null, webhookSecret, merchantId, ownerUserId]
+  );
+
+  if (!rows[0]) {
+    throw new MerchantError(404, 'Merchant not found or not owned by you');
+  }
+
+  return {
+    merchantId: rows[0].id,
+    businessName: rows[0].business_name,
+    apiKey, // Shown once!
+    apiKeyPrefix: rows[0].api_key_prefix,
+    webhookUrl: rows[0].webhook_url,
+    webhookSecret,
+  };
+}
+
+export async function findMerchantByApiKey(dbPool, apiKey) {
+  if (!apiKey || typeof apiKey !== 'string') return null;
+  const apiKeyHash = hashApiKey(apiKey.trim());
+  const { rows } = await dbPool.query(
+    `SELECT m.id, m.owner_user_id, m.business_name, m.status, m.webhook_url, m.webhook_secret,
+            a.id AS account_id, a.vpa
+     FROM merchants m
+     JOIN accounts a ON a.merchant_id = m.id
+     WHERE m.api_key_hash = $1 AND m.status = 'ACTIVE'
+     LIMIT 1`,
+    [apiKeyHash]
+  );
+  return rows[0] || null;
+}
+
+export async function createPaymentRequest(
+  dbPool,
+  { merchantId, orderId, amountPaise, expiresInSeconds = 900, note }
+) {
+  try {
+    const { rows } = await dbPool.query(
+      `INSERT INTO payment_requests (merchant_id, order_id, amount_paise, note, expires_at)
+       VALUES ($1, $2, $3, $4, NOW() + ($5::int * INTERVAL '1 second'))
+       RETURNING id, merchant_id, order_id, amount_paise, note, status, payment_id, refund_payment_id, expires_at, created_at`,
+      [merchantId, orderId, amountPaise, note || null, expiresInSeconds]
+    );
+    return rows[0];
+  } catch (error) {
+    if (error.code === '23505' && error.constraint === 'uq_merchant_order_id') {
+      throw new MerchantError(409, 'A payment request already exists for this orderId');
+    }
+    throw error;
+  }
+}
+
+export async function findPaymentRequestByOrderId(dbPool, { merchantId, orderId }) {
+  const { rows } = await dbPool.query(
+    `SELECT id, merchant_id, order_id, amount_paise, note, status, payment_id, refund_payment_id, expires_at, created_at, updated_at
+     FROM payment_requests
+     WHERE merchant_id = $1 AND order_id = $2`,
+    [merchantId, orderId]
+  );
+  const pr = rows[0];
+  if (!pr) return null;
+
+  if (pr.status === 'PENDING' && new Date(pr.expires_at) <= new Date()) {
+    const expRes = await dbPool.query(
+      `UPDATE payment_requests SET status = 'EXPIRED', updated_at = NOW() WHERE id = $1 AND status = 'PENDING' RETURNING *`,
+      [pr.id]
+    );
+    return expRes.rows[0] || pr;
+  }
+
+  return pr;
+}
+
+export async function findPaymentRequestForCheckout(dbPool, requestId) {
+  const { rows } = await dbPool.query(
+    `SELECT pr.id, pr.merchant_id, pr.order_id, pr.amount_paise, pr.note, pr.status,
+            pr.payment_id, pr.expires_at, pr.created_at,
+            m.business_name, m.webhook_url, m.webhook_secret,
+            a.vpa AS merchant_vpa
+     FROM payment_requests pr
+     JOIN merchants m ON m.id = pr.merchant_id
+     JOIN accounts a ON a.merchant_id = m.id
+     WHERE pr.id = $1`,
+    [requestId]
+  );
+  const pr = rows[0];
+  if (!pr) return null;
+
+  if (pr.status === 'PENDING' && new Date(pr.expires_at) <= new Date()) {
+    await dbPool.query(
+      `UPDATE payment_requests SET status = 'EXPIRED', updated_at = NOW() WHERE id = $1 AND status = 'PENDING'`,
+      [pr.id]
+    );
+    pr.status = 'EXPIRED';
+  }
+
+  return pr;
+}
+
+export async function approveCheckoutRequest(
+  dbPool,
+  { requestId, userId, fromAccountId, pin }
+) {
+  const reqRow = await findPaymentRequestForCheckout(dbPool, requestId);
+  if (!reqRow) {
+    throw new MerchantError(404, 'Payment request not found');
+  }
+  if (reqRow.status === 'EXPIRED') {
+    throw new MerchantError(410, 'Payment request has expired');
+  }
+  if (reqRow.status !== 'PENDING') {
+    throw new MerchantError(409, `Payment request is already ${reqRow.status}`);
+  }
+
+  const transfer = await executePayment(dbPool, {
+    idempotencyKey: `checkout:${reqRow.id}`,
+    userId,
+    fromAccountId,
+    toVpa: reqRow.merchant_vpa,
+    amountPaise: Number(reqRow.amount_paise),
+    pin,
+    note: reqRow.note || `Order ${reqRow.order_id}`,
+  });
+
+  const updatedRes = await dbPool.query(
+    `UPDATE payment_requests
+     SET status = 'PAID', payment_id = $1, updated_at = NOW()
+     WHERE id = $2 AND status = 'PENDING'
+     RETURNING id, merchant_id, order_id, amount_paise, note, status, payment_id, expires_at, updated_at`,
+    [transfer.payment.id, reqRow.id]
+  );
+
+  const paymentRequest = updatedRes.rows[0] || { ...reqRow, status: 'PAID', payment_id: transfer.payment.id };
+
+  const webhookResult = await deliverWebhook(dbPool, {
+    merchant: {
+      id: reqRow.merchant_id,
+      webhook_url: reqRow.webhook_url,
+      webhook_secret: reqRow.webhook_secret,
+    },
+    eventType: 'payment.succeeded',
+    data: {
+      paymentRequestId: paymentRequest.id,
+      orderId: paymentRequest.order_id,
+      amountPaise: Number(paymentRequest.amount_paise),
+      status: paymentRequest.status,
+      paymentId: transfer.payment.id,
+    },
+  });
+
+  return { paymentRequest, payment: transfer.payment, webhookResult };
+}
+
+export async function refundPaymentRequest(dbPool, { merchant, orderId }) {
+  const client = await dbPool.connect();
+  let pr;
+  let originalPayment;
+
+  try {
+    await client.query('BEGIN');
+
+    const prRes = await client.query(
+      `SELECT id, merchant_id, order_id, amount_paise, status, payment_id, refund_payment_id
+       FROM payment_requests
+       WHERE merchant_id = $1 AND order_id = $2
+       FOR UPDATE`,
+      [merchant.id, orderId]
+    );
+    pr = prRes.rows[0];
+    if (!pr) {
+      throw new MerchantError(404, 'Payment request not found');
+    }
+    if (pr.status === 'REFUNDED') {
+      throw new MerchantError(409, 'Payment request has already been refunded');
+    }
+    if (pr.status !== 'PAID' || !pr.payment_id) {
+      throw new MerchantError(409, `Cannot refund a payment request with status ${pr.status}`);
+    }
+
+    const payRes = await client.query(
+      `SELECT id, from_account_id FROM payments WHERE id = $1`,
+      [pr.payment_id]
+    );
+    originalPayment = payRes.rows[0];
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+
+  let refundTransfer;
+  try {
+    refundTransfer = await executeMerchantRefundTransfer(dbPool, {
+      idempotencyKey: `refund:${pr.id}`,
+      merchantAccountId: merchant.account_id,
+      customerAccountId: originalPayment.from_account_id,
+      amountPaise: Number(pr.amount_paise),
+      note: `Refund for order ${orderId}`,
+    });
+  } catch (error) {
+    if (error instanceof PaymentError) {
+      throw new MerchantError(error.status, error.message);
+    }
+    throw error;
+  }
+
+  const updatedRes = await dbPool.query(
+    `UPDATE payment_requests
+     SET status = 'REFUNDED', refund_payment_id = $1, updated_at = NOW()
+     WHERE id = $2 AND status = 'PAID'
+     RETURNING id, merchant_id, order_id, amount_paise, status, payment_id, refund_payment_id, updated_at`,
+    [refundTransfer.payment.id, pr.id]
+  );
+
+  const refundedRequest = updatedRes.rows[0];
+  const webhookResult = await deliverWebhook(dbPool, {
+    merchant,
+    eventType: 'payment.refunded',
+    data: {
+      paymentRequestId: refundedRequest.id,
+      orderId: refundedRequest.order_id,
+      amountPaise: Number(refundedRequest.amount_paise),
+      status: refundedRequest.status,
+      paymentId: refundedRequest.payment_id,
+      refundPaymentId: refundedRequest.refund_payment_id,
+    },
+  });
+
+  return { paymentRequest: refundedRequest, refundPayment: refundTransfer.payment, webhookResult };
 }
 
 export { MerchantError };

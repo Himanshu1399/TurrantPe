@@ -1,9 +1,11 @@
 import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { apiRequest } from '../api.js';
 
 export default function LoginPage({ onAuthSuccess, onNotify }) {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const nextPath = searchParams.get('next') || '/';
   const [form, setForm] = useState({ phone: '', password: '' });
   const [submitting, setSubmitting] = useState(false);
 
@@ -16,7 +18,7 @@ export default function LoginPage({ onAuthSuccess, onNotify }) {
         body: JSON.stringify(form),
       });
       await onAuthSuccess();
-      navigate('/');
+      navigate(nextPath);
     } catch (err) {
       onNotify('error', err.message);
     } finally {

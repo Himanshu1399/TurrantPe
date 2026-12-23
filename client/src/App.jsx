@@ -1,9 +1,17 @@
-import { useEffect, useMemo, useState } from 'react';
-import { BrowserRouter, Link, Navigate, Route, Routes } from 'react-router-dom';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { BrowserRouter, Link, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { apiRequest } from './api.js';
 import LoginPage from './pages/LoginPage.jsx';
 import SignupPage from './pages/SignupPage.jsx';
 import DashboardPage from './pages/DashboardPage.jsx';
+import HistoryPage from './pages/HistoryPage.jsx';
+import CheckoutPage from './pages/CheckoutPage.jsx';
+
+function RequireAuthRedirect() {
+  const location = useLocation();
+  const next = encodeURIComponent(`${location.pathname}${location.search}`);
+  return <Navigate to={`/login?next=${next}`} replace />;
+}
 
 export default function App() {
   const [health, setHealth] = useState({ loading: true, ok: false, database: 'checking' });
@@ -14,7 +22,9 @@ export default function App() {
   const [directory, setDirectory] = useState([]);
   const [selectedAccountId, setSelectedAccountId] = useState('');
   const [ledgerEntries, setLedgerEntries] = useState([]);
+  const [liveTick, setLiveTick] = useState(0);
   const [banner, setBanner] = useState(null);
+  const activeAccountIdRef = useRef('');
 
   const allOwnedAccounts = useMemo(() => {
     const personal = userAccounts.map((a) => ({
@@ -39,6 +49,10 @@ export default function App() {
     () => allOwnedAccounts.find((a) => a.id === selectedAccountId) || allOwnedAccounts[0] || null,
     [allOwnedAccounts, selectedAccountId]
   );
+
+  useEffect(() => {
+    activeAccountIdRef.current = activeAccount?.id || '';
+  }, [activeAccount?.id]);
 
   function notify(type, text) {
     setBanner({ type, text });
@@ -100,9 +114,15 @@ export default function App() {
   useEffect(() => {
     if (!user?.id) return;
     const es = new EventSource('/api/events', { withCredentials: true });
-    es.addEventListener('wallet_updated', () => {
+    const syncAll = () => {
       loadSession();
-    });
+      if (activeAccountIdRef.current) {
+        loadLedger(activeAccountIdRef.current);
+      }
+      setLiveTick((t) => t + 1);
+    };
+    es.addEventListener('connected', syncAll);
+    es.addEventListener('wallet_updated', syncAll);
     return () => {
       es.close();
     };
@@ -112,7 +132,7 @@ export default function App() {
     if (activeAccount?.id) {
       loadLedger(activeAccount.id);
     }
-  }, [activeAccount?.id, activeAccount?.balance_paise]);
+  }, [activeAccount?.id]);
 
   async function handleLogout() {
     await apiRequest('/api/auth/logout', { method: 'POST' }).catch(() => {});
@@ -170,6 +190,18 @@ export default function App() {
 
               {user ? (
                 <div className="flex items-center gap-3">
+                  <Link
+                    to="/"
+                    className="rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-800 hover:text-white"
+                  >
+                    Dashboard
+                  </Link>
+                  <Link
+                    to="/history"
+                    className="rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-800 hover:text-white"
+                  >
+                    History
+                  </Link>
                   <span className="text-sm text-slate-300">{user.full_name}</span>
                   <button
                     type="button"
@@ -238,12 +270,44 @@ export default function App() {
                       selectedAccountId={selectedAccountId}
                       onSelectAccount={setSelectedAccountId}
                       directory={directory}
-                      ledgerEntries={ledgerEntries}
+                      merchants={merchants}
                       onRefreshSession={loadSession}
                       onNotify={notify}
                     />
                   ) : (
                     <Navigate to="/login" replace />
+                  )
+                }
+              />
+              <Route
+                path="/history"
+                element={
+                  user ? (
+                    <HistoryPage
+                      allOwnedAccounts={allOwnedAccounts}
+                      activeAccount={activeAccount}
+                      selectedAccountId={selectedAccountId}
+                      onSelectAccount={setSelectedAccountId}
+                      ledgerEntries={ledgerEntries}
+                      liveTick={liveTick}
+                      onNotify={notify}
+                    />
+                  ) : (
+                    <Navigate to="/login" replace />
+                  )
+                }
+              />
+              <Route
+                path="/checkout/:requestId"
+                element={
+                  user ? (
+                    <CheckoutPage
+                      allOwnedAccounts={allOwnedAccounts}
+                      onRefreshSession={loadSession}
+                      onNotify={notify}
+                    />
+                  ) : (
+                    <RequireAuthRedirect />
                   )
                 }
               />

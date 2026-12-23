@@ -1,12 +1,6 @@
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { apiRequest, formatRupees, rupeesToPaise } from '../api.js';
-
-const STATUS_BADGE = {
-  SUCCESS: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
-  PENDING: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
-  REVERSED: 'bg-sky-500/15 text-sky-300 border-sky-500/30',
-  FAILED: 'bg-rose-500/15 text-rose-300 border-rose-500/30',
-};
 
 export default function DashboardPage({
   allOwnedAccounts,
@@ -14,7 +8,7 @@ export default function DashboardPage({
   selectedAccountId,
   onSelectAccount,
   directory,
-  ledgerEntries,
+  merchants = [],
   onRefreshSession,
   onNotify,
 }) {
@@ -36,10 +30,8 @@ export default function DashboardPage({
     mcc: '5814',
     vpa: '',
   });
-
-  // Money Trail modal state
-  const [trailData, setTrailData] = useState(null);
-  const [trailLoading, setTrailLoading] = useState(false);
+  const [webhookUrlInput, setWebhookUrlInput] = useState('http://localhost:5005/webhook');
+  const [newCreds, setNewCreds] = useState(null);
 
   // Dev-only Chaos Mode state
   const [chaos, setChaos] = useState({
@@ -64,18 +56,6 @@ export default function DashboardPage({
       setChaos(data.chaos);
     } catch (err) {
       onNotify('error', err.message);
-    }
-  }
-
-  async function openMoneyTrail(paymentId) {
-    setTrailLoading(true);
-    try {
-      const data = await apiRequest(`/api/payments/${paymentId}/trail`);
-      setTrailData(data);
-    } catch (err) {
-      onNotify('error', err.message);
-    } finally {
-      setTrailLoading(false);
     }
   }
 
@@ -164,6 +144,20 @@ export default function DashboardPage({
       setMerchantForm({ businessName: '', mcc: '5814', vpa: '' });
       onSelectAccount(account.id);
       onNotify('success', `Registered merchant "${merchant.business_name}" (${account.vpa}).`);
+      await onRefreshSession();
+    } catch (err) {
+      onNotify('error', err.message);
+    }
+  }
+
+  async function handleGenerateCredentials(merchantId) {
+    try {
+      const { credentials } = await apiRequest(`/api/merchants/${merchantId}/credentials`, {
+        method: 'POST',
+        body: JSON.stringify({ webhookUrl: webhookUrlInput }),
+      });
+      setNewCreds(credentials);
+      onNotify('success', 'Generated new API key (copy it now — it will not be shown again).');
       await onRefreshSession();
     } catch (err) {
       onNotify('error', err.message);
@@ -373,81 +367,20 @@ export default function DashboardPage({
         </section>
       </div>
 
-      {/* Transaction History (click to view Money Trail) */}
-      <section className="rounded-2xl border border-slate-800 bg-slate-900/60 p-6">
-        <div className="flex items-center justify-between">
-          <h2 className="text-base font-semibold text-white">
-            Transaction History {activeAccount ? `(${activeAccount.vpa})` : ''}
-          </h2>
-          <span className="text-xs text-slate-400">Click any row to view Money Trail</span>
+      {/* History Link Banner */}
+      <section className="flex items-center justify-between rounded-2xl border border-slate-800 bg-slate-900/60 px-6 py-4">
+        <div>
+          <h2 className="text-sm font-semibold text-white">Transaction History & Money Trail</h2>
+          <p className="text-xs text-slate-400">
+            View all date-wise sorted transactions and step-by-step Money Trail timelines.
+          </p>
         </div>
-        <div className="mt-4 space-y-2">
-          {ledgerEntries.length === 0 ? (
-            <p className="text-sm text-slate-500">No transactions yet.</p>
-          ) : (
-            ledgerEntries.map((entry) => {
-              const isCredit = entry.entry_type === 'CREDIT';
-              const isSystem = entry.counterparty_type === 'SYSTEM';
-              const isReversal = entry.payment_status === 'REVERSED' && isCredit && !isSystem;
-              const title = isSystem
-                ? 'Wallet Deposit'
-                : isReversal
-                  ? `Reversed from ${entry.counterparty_name}`
-                  : isCredit
-                    ? `Received from ${entry.counterparty_name}`
-                    : `Paid to ${entry.counterparty_name}`;
-              const statusClass =
-                STATUS_BADGE[entry.payment_status] || STATUS_BADGE.SUCCESS;
-
-              return (
-                <button
-                  key={entry.id}
-                  type="button"
-                  onClick={() => openMoneyTrail(entry.payment_id)}
-                  className="flex w-full items-center justify-between rounded-xl border border-slate-800 bg-slate-950/70 px-4 py-3 text-left text-sm hover:border-indigo-500/60 cursor-pointer"
-                >
-                  <div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span
-                        className={`rounded px-1.5 py-0.5 text-[11px] font-semibold ${
-                          isCredit
-                            ? 'bg-emerald-500/15 text-emerald-400'
-                            : 'bg-rose-500/15 text-rose-400'
-                        }`}
-                      >
-                        {entry.entry_type}
-                      </span>
-                      {entry.payment_status ? (
-                        <span
-                          className={`rounded border px-1.5 py-0.5 text-[10px] font-semibold ${statusClass}`}
-                        >
-                          {entry.payment_status}
-                        </span>
-                      ) : null}
-                      <span className="font-medium text-white">{title}</span>
-                      {!isSystem && entry.counterparty_vpa ? (
-                        <span className="text-xs text-indigo-300">({entry.counterparty_vpa})</span>
-                      ) : null}
-                    </div>
-                    <p className="mt-1 text-xs text-slate-400">
-                      {!isSystem && entry.note ? `"${entry.note}" · ` : ''}
-                      Balance after: {formatRupees(entry.balance_after_paise)} ·{' '}
-                      {new Date(entry.created_at).toLocaleString()}
-                    </p>
-                  </div>
-                  <span
-                    className={`font-semibold ${
-                      isCredit ? 'text-emerald-400' : 'text-rose-400'
-                    }`}
-                  >
-                    {isCredit ? '+' : '-'}
-                    {formatRupees(entry.amount_paise)}
-                  </span>
-                </button>
-              );
-            })
-          )}
-        </div>
+        <Link
+          to="/history"
+          className="rounded-lg bg-slate-800 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-700"
+        >
+          Open History →
+        </Link>
       </section>
 
       {/* Accounts & Merchants */}
@@ -495,55 +428,49 @@ export default function DashboardPage({
               Register
             </button>
           </form>
+
+          {merchants.length > 0 ? (
+            <div className="mt-4 space-y-2 border-t border-slate-800 pt-4">
+              <div className="flex items-center gap-2">
+                <input
+                  placeholder="Webhook URL (e.g. http://localhost:5005/webhook)"
+                  value={webhookUrlInput}
+                  onChange={(e) => setWebhookUrlInput(e.target.value)}
+                  className="flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-white"
+                />
+              </div>
+              {merchants.map((m) => (
+                <div
+                  key={m.id}
+                  className="flex items-center justify-between rounded-lg border border-slate-800 bg-slate-950 px-3 py-2 text-xs"
+                >
+                  <div>
+                    <span className="font-medium text-white">{m.business_name}</span>
+                    <span className="ml-2 text-indigo-300">({m.vpa})</span>
+                    {m.api_key_prefix ? (
+                      <span className="ml-2 text-slate-400">Key: {m.api_key_prefix}...</span>
+                    ) : null}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleGenerateCredentials(m.id)}
+                    className="rounded bg-slate-800 px-2.5 py-1 text-xs font-medium text-amber-300 hover:bg-slate-700 cursor-pointer"
+                  >
+                    {m.api_key_prefix ? 'Rotate API Key' : 'Generate API Key'}
+                  </button>
+                </div>
+              ))}
+              {newCreds ? (
+                <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-200">
+                  <p className="font-semibold">Shown once — save these credentials:</p>
+                  <p className="mt-1 break-all font-mono">API Key: {newCreds.apiKey}</p>
+                  <p className="mt-1 break-all font-mono">Webhook Secret: {newCreds.webhookSecret}</p>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
         </section>
       </div>
-
-      {/* Money Trail Timeline Modal */}
-      {trailData || trailLoading ? (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm">
-          <div className="w-full max-w-lg rounded-2xl border border-slate-800 bg-slate-900 p-6 shadow-2xl">
-            <div className="flex items-center justify-between">
-              <div>
-                <h3 className="text-base font-bold text-white">Money Trail Timeline</h3>
-                {trailData?.payment ? (
-                  <p className="text-xs text-slate-400">
-                    {formatRupees(trailData.payment.amount_paise)} · Status:{' '}
-                    <span className="font-semibold text-white">{trailData.payment.status}</span>
-                  </p>
-                ) : null}
-              </div>
-              <button
-                type="button"
-                onClick={() => setTrailData(null)}
-                className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1 text-xs text-slate-200 hover:bg-slate-700 cursor-pointer"
-              >
-                Close
-              </button>
-            </div>
-
-            {trailLoading ? (
-              <p className="mt-6 text-sm text-slate-400">Loading timeline...</p>
-            ) : trailData?.events?.length === 0 ? (
-              <p className="mt-6 text-sm text-slate-400">
-                No Money Trail events recorded for this entry.
-              </p>
-            ) : (
-              <ol className="mt-6 space-y-4 border-l border-slate-700 pl-4">
-                {trailData.events.map((ev) => (
-                  <li key={ev.id} className="relative">
-                    <span className="absolute -left-[21px] top-1.5 h-2.5 w-2.5 rounded-full bg-indigo-500" />
-                    <p className="text-xs font-semibold text-indigo-300">{ev.step}</p>
-                    <p className="text-sm text-white">{ev.message}</p>
-                    <p className="text-[11px] text-slate-400">
-                      {new Date(ev.created_at).toLocaleString()}
-                    </p>
-                  </li>
-                ))}
-              </ol>
-            )}
-          </div>
-        </div>
-      ) : null}
     </div>
   );
 }

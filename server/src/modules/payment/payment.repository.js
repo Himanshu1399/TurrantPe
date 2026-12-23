@@ -558,4 +558,95 @@ export async function executePayment(
   }
 }
 
+// Reuses the 2-step suspense transfer flow for merchant-initiated refunds (no customer PIN required)
+export async function executeMerchantRefundTransfer(
+  dbPool,
+  { idempotencyKey, merchantAccountId, customerAccountId, amountPaise, note }
+) {
+  const client = await dbPool.connect();
+  let paymentId;
+
+  try {
+    await client.query('BEGIN');
+
+    const existingRes = await client.query(
+      `SELECT id, idempotency_key, from_account_id, to_account_id, amount_paise, note, status, created_at, updated_at
+       FROM payments
+       WHERE idempotency_key = $1`,
+      [idempotencyKey]
+    );
+    if (existingRes.rows[0]) {
+      await client.query('COMMIT');
+      return { payment: existingRes.rows[0], idempotentReplay: true };
+    }
+
+    const suspenseRes = await client.query(
+      `SELECT id FROM accounts WHERE vpa = $1 AND account_type = 'SYSTEM'`,
+      [SUSPENSE_VPA]
+    );
+    const suspenseId = suspenseRes.rows[0]?.id;
+
+    const accountsRes = await client.query(
+      `SELECT id, vpa, balance_paise, status
+       FROM accounts
+       WHERE id IN ($1, $2, $3)
+       ORDER BY id ASC
+       FOR UPDATE`,
+      [merchantAccountId, suspenseId, customerAccountId]
+    );
+    const fromAcc = accountsRes.rows.find((a) => a.id === merchantAccountId);
+    const toAcc = accountsRes.rows.find((a) => a.id === customerAccountId);
+
+    if (!fromAcc || !toAcc) {
+      throw new PaymentError(404, 'Merchant or customer account not found');
+    }
+    if (BigInt(fromAcc.balance_paise) < BigInt(amountPaise)) {
+      throw new PaymentError(409, 'Merchant has insufficient balance to refund');
+    }
+
+    const debitRes = await client.query(
+      `UPDATE accounts SET balance_paise = balance_paise - $1 WHERE id = $2 RETURNING balance_paise`,
+      [amountPaise, fromAcc.id]
+    );
+    const suspRes = await client.query(
+      `UPDATE accounts SET balance_paise = balance_paise + $1 WHERE id = $2 RETURNING balance_paise`,
+      [amountPaise, suspenseId]
+    );
+
+    const payRes = await client.query(
+      `INSERT INTO payments (idempotency_key, from_account_id, to_account_id, amount_paise, note, status)
+       VALUES ($1, $2, $3, $4, $5, 'PENDING')
+       RETURNING id`,
+      [idempotencyKey, fromAcc.id, toAcc.id, amountPaise, note || 'Merchant refund']
+    );
+    paymentId = payRes.rows[0].id;
+
+    await insertLedgerPair(client, {
+      paymentId,
+      fromAccountId: fromAcc.id,
+      toAccountId: suspenseId,
+      amountPaise,
+      fromBalanceAfter: debitRes.rows[0].balance_paise,
+      toBalanceAfter: suspRes.rows[0].balance_paise,
+    });
+
+    await recordPaymentEvent(
+      client,
+      paymentId,
+      'REFUND_INITIATED',
+      `Merchant refund debited from ${fromAcc.vpa} into ${SUSPENSE_VPA}`
+    );
+
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+
+  const step2 = await creditReceiverFromSuspense(dbPool, paymentId);
+  return { payment: step2.payment, idempotentReplay: false };
+}
+
 export { PaymentError };

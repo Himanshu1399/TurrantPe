@@ -8,6 +8,8 @@ import { createAccountRouter } from './modules/account/index.js';
 import { createPaymentRouter } from './modules/payment/index.js';
 import { createLedgerRouter } from './modules/ledger/index.js';
 import { createMerchantRouter } from './modules/merchant/index.js';
+import { createMerchantApiRouter } from './modules/merchant/merchantApi.routes.js';
+import { createCheckoutRouter } from './modules/merchant/checkout.routes.js';
 import { createChaosRouter } from './modules/dev/chaos.routes.js';
 import { subscribeUserEvents } from './modules/events/realtime.js';
 
@@ -49,6 +51,8 @@ export function createApp({
   app.use('/api/payments', createPaymentRouter({ dbPool, nodeEnv, onStopAfterDebit }));
   app.use('/api/ledger', createLedgerRouter({ dbPool }));
   app.use('/api/merchants', createMerchantRouter({ dbPool }));
+  app.use('/api/merchant', createMerchantApiRouter({ dbPool }));
+  app.use('/api/checkout', createCheckoutRouter({ dbPool }));
 
   app.get('/api/events', requireAuth, (req, res) => {
     const cleanup = subscribeUserEvents(req.userId, res);
