@@ -309,3 +309,75 @@ test('Merchant API 3: Expired payment request cannot be approved (410 Gone)', as
   });
   assert.equal(approveRes.status, 410);
 });
+
+test('Merchant API 4: End-to-end demo shop checkout with registered redirectUrl, PIN approval, and status verification', async () => {
+  const owner = await signupAndFund(baseUrl, {
+    fullName: 'Demo Owner',
+    phone: '9666666606',
+    vpa: 'demoown@turrantpe',
+  });
+  const customer = await signupAndFund(baseUrl, {
+    fullName: 'Demo Buyer',
+    phone: '9666666607',
+    vpa: 'demobuy@turrantpe',
+    depositPaise: 20000,
+  });
+
+  const mRes = await fetch(`${baseUrl}/api/merchants`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: owner.cookie },
+    body: JSON.stringify({ businessName: 'Demo Shop E2E', vpa: 'demoshope2e@turrantpe' }),
+  });
+  const { merchant } = await mRes.json();
+
+  // Register both Webhook URL and Redirect URL (default http://localhost:5174)
+  const credRes = await fetch(`${baseUrl}/api/merchants/${merchant.id}/credentials`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: owner.cookie },
+    body: JSON.stringify({
+      webhookUrl: 'http://127.0.0.1:59998/webhook',
+      redirectUrl: 'http://localhost:5174',
+    }),
+  });
+  assert.equal(credRes.status, 200);
+  const { credentials } = await credRes.json();
+  assert.equal(credentials.redirectUrl, 'http://localhost:5174/');
+
+  // Shop creates payment request with redirectUrl matching registered origin
+  const prRes = await fetch(`${baseUrl}/api/merchant/payment-requests`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-api-key': credentials.apiKey },
+    body: JSON.stringify({
+      orderId: 'ORD-E2E-1',
+      amountPaise: 6000,
+      expiresInSeconds: 900,
+      note: 'Filter Coffee',
+      redirectUrl: 'http://localhost:5174/?orderId=ORD-E2E-1',
+    }),
+  });
+  assert.equal(prRes.status, 201);
+  const { paymentRequest } = await prRes.json();
+
+  // Checkout page loads redirectUrl from server
+  const getCheckout = await fetch(`${baseUrl}/api/checkout/${paymentRequest.id}`, {
+    headers: { Cookie: customer.cookie },
+  });
+  assert.equal(getCheckout.status, 200);
+  const checkoutData = await getCheckout.json();
+  assert.equal(checkoutData.checkout.redirectUrl, 'http://localhost:5174/?orderId=ORD-E2E-1');
+
+  // Customer approves with 4-digit UPI PIN
+  const approveRes = await fetch(`${baseUrl}/api/checkout/${paymentRequest.id}/approve`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Cookie: customer.cookie },
+    body: JSON.stringify({ pin: '1234' }),
+  });
+  assert.equal(approveRes.status, 200);
+
+  // Shop backend verifies status is PAID
+  const statusRes = await fetch(`${baseUrl}/api/merchant/payment-requests/ORD-E2E-1`, {
+    headers: { 'x-api-key': credentials.apiKey },
+  });
+  assert.equal(statusRes.status, 200);
+  assert.equal((await statusRes.json()).paymentRequest.status, 'PAID');
+});

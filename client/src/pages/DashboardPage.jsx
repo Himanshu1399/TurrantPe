@@ -76,6 +76,7 @@ export default function DashboardPage({
     vpa: '',
   });
   const [webhookUrlInput, setWebhookUrlInput] = useState('http://localhost:5005/webhook');
+  const [redirectUrlInput, setRedirectUrlInput] = useState('http://localhost:5174');
   const [newCreds, setNewCreds] = useState(null);
 
   // Money Trail modal
@@ -293,7 +294,10 @@ export default function DashboardPage({
     try {
       const { credentials } = await apiRequest(`/api/merchants/${merchantId}/credentials`, {
         method: 'POST',
-        body: JSON.stringify({ webhookUrl: webhookUrlInput }),
+        body: JSON.stringify({
+          webhookUrl: webhookUrlInput,
+          redirectUrl: redirectUrlInput,
+        }),
       });
       setNewCreds(credentials);
       onNotify('success', 'Generated new API key (copy it now — it will not be shown again).');
@@ -778,20 +782,37 @@ export default function DashboardPage({
 
             {merchants.length > 0 ? (
               <div className="mt-5 space-y-3 border-t border-slate-100 pt-4">
-                <div>
-                  <label
-                    htmlFor="webhook-url"
-                    className="mb-1 block text-xs font-semibold text-slate-700"
-                  >
-                    Webhook URL
-                  </label>
-                  <input
-                    id="webhook-url"
-                    placeholder="http://localhost:5005/webhook"
-                    value={webhookUrlInput}
-                    onChange={(e) => setWebhookUrlInput(e.target.value)}
-                    className={INPUT_CLASS}
-                  />
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <label
+                      htmlFor="webhook-url"
+                      className="mb-1 block text-xs font-semibold text-slate-700"
+                    >
+                      Webhook URL
+                    </label>
+                    <input
+                      id="webhook-url"
+                      placeholder="http://localhost:5005/webhook"
+                      value={webhookUrlInput}
+                      onChange={(e) => setWebhookUrlInput(e.target.value)}
+                      className={INPUT_CLASS}
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="redirect-url"
+                      className="mb-1 block text-xs font-semibold text-slate-700"
+                    >
+                      Redirect URL
+                    </label>
+                    <input
+                      id="redirect-url"
+                      placeholder="http://localhost:5174"
+                      value={redirectUrlInput}
+                      onChange={(e) => setRedirectUrlInput(e.target.value)}
+                      className={INPUT_CLASS}
+                    />
+                  </div>
                 </div>
                 {merchants.map((m) => (
                   <div

@@ -40,11 +40,11 @@ A UPI-inspired payment simulator for learning how real payment systems handle le
   - **Chaos Mode** (only when `ENABLE_CHAOS=true`): simulate Credit Bank failure, 7-second slow credit, or server stop after debit.
 - **Real-Time UI**
   - Live balance, history, and Money Trail updates via Server-Sent Events (`/api/events`).
-  - Responsive mobile-first layout with bottom navigation, date-wise sorted `/history`, and **Recent & Quick Pay** contacts (only shown after a real transaction).
+  - Responsive web app with date-wise sorted `/history` and **Recent & Quick Pay** contacts (only shown after a real transaction).
 - **Merchant Payment API & Demo Shop**
   - Register merchants, generate hashed `tp_live_...` API keys (shown once) and `whsec_...` webhook secrets.
   - Create payment requests (`orderId`, `amountPaise`, expiry; one request per `orderId`), approve on `/checkout/:requestId` with UPI PIN, check status, and issue refunds (no double refunds).
-  - HMAC-SHA256 signed webhooks with `X-TurrantPe-Event-Id`, `X-TurrantPe-Timestamp`, 5-second timeout, retries, and private-network URL blocking in production.
+  - HMAC-SHA256 signed webhooks with `X-TurrantPe-Event-Id`, `X-TurrantPe-Timestamp`, 5-second timeout, retries, and basic private-network URL blocking in production.
   - Standalone `demo-shop` app (Express + React + Tailwind) demonstrating end-to-end checkout and webhook verification.
 
 ---
@@ -104,7 +104,7 @@ docker compose up -d
 ```
 
 ### 2. Configure & Start TurrantPe Server (`server/`)
-Create `server/.env` based on [server/.env.example](file:///c:/Users/jainh/OneDrive/Desktop/TurrantPe/server/.env.example):
+Create `server/.env` based on [server/.env.example](./server/.env.example):
 
 ```env
 PORT=4000
@@ -138,8 +138,8 @@ npm run dev
 Open `http://localhost:5173`.
 
 ### 4. Start the Demo Shop (`demo-shop/`)
-1. Sign up on TurrantPe (`http://localhost:5173`), open the **Merchant** section, register a merchant, set Webhook URL to `http://localhost:5005/webhook`, and copy the generated `apiKey` and `webhookSecret`.
-2. Create `demo-shop/server/.env` based on [demo-shop/server/.env.example](file:///c:/Users/jainh/OneDrive/Desktop/TurrantPe/demo-shop/server/.env.example):
+1. Sign up on TurrantPe (`http://localhost:5173`), open the **Merchant** section, register a merchant, set **Webhook URL** to `http://localhost:5005/webhook` and **Redirect URL** to `http://localhost:5174`, and copy the generated `apiKey` and `webhookSecret`.
+2. Create `demo-shop/server/.env` based on [demo-shop/server/.env.example](./demo-shop/server/.env.example):
 
 ```env
 PORT=5005
