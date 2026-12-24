@@ -80,7 +80,7 @@ export default function App() {
       <header className="border-b border-slate-800 bg-slate-900/70">
         <div className="mx-auto flex max-w-4xl items-center justify-between px-6 py-4">
           <div>
-            <h1 className="text-lg font-bold text-white">HemuMart Demo Shop</h1>
+            <h1 className="text-lg font-bold text-white">Demo Shop</h1>
             <p className="text-xs text-slate-400">
               Merchant integration demo · Prices & API keys stay on the shop backend
             </p>

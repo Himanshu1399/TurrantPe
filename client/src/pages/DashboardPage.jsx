@@ -96,6 +96,12 @@ export default function DashboardPage({
   }, [activeAccount?.id]);
 
   useEffect(() => {
+    if (revealedBalance !== null && activeAccount?.balance_paise !== undefined) {
+      setRevealedBalance(activeAccount.balance_paise);
+    }
+  }, [activeAccount?.balance_paise]);
+
+  useEffect(() => {
     if (!import.meta.env.DEV) return;
     apiRequest('/api/dev/chaos')
       .then((d) => setChaos(d.chaos))
@@ -218,7 +224,6 @@ export default function DashboardPage({
           note: payForm.note,
         }),
       });
-      setRevealedBalance(null);
       setPaymentResult({
         ok: true,
         amountPaise,

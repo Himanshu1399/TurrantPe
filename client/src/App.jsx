@@ -158,8 +158,27 @@ export default function App() {
     };
     es.addEventListener('connected', syncAll);
     es.addEventListener('wallet_updated', syncAll);
+
+    const onFocusOrVisible = () => {
+      if (document.visibilityState === 'visible') {
+        syncAll();
+      }
+    };
+    window.addEventListener('focus', onFocusOrVisible);
+    document.addEventListener('visibilitychange', onFocusOrVisible);
+
+    // Fallback poll so balances & history stay live even if SSE is interrupted
+    const pollTimer = setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        syncAll();
+      }
+    }, 1500);
+
     return () => {
       es.close();
+      clearInterval(pollTimer);
+      window.removeEventListener('focus', onFocusOrVisible);
+      document.removeEventListener('visibilitychange', onFocusOrVisible);
     };
   }, [user?.id]);
 

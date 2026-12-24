@@ -58,7 +58,7 @@ export function createApp({
 
   app.get('/api/events', requireAuth, (req, res) => {
     const cleanup = subscribeUserEvents(req.userId, res);
-    req.on('close', cleanup);
+    res.on('close', cleanup);
   });
 
   if (enableChaos) {
