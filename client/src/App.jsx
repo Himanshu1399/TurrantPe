@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { BrowserRouter, Link, Navigate, Route, Routes, useLocation } from 'react-router-dom';
+import { BrowserRouter, Link, Navigate, Route, Routes, useLocation, useSearchParams } from 'react-router-dom';
 import { History, Home, LogOut } from 'lucide-react';
-import { apiRequest } from './api.js';
+import { apiRequest, getSafeNextPath } from './api.js';
 import LoginPage from './pages/LoginPage.jsx';
 import SignupPage from './pages/SignupPage.jsx';
+import ForgotPasswordPage from './pages/ForgotPasswordPage.jsx';
 import DashboardPage from './pages/DashboardPage.jsx';
 import HistoryPage from './pages/HistoryPage.jsx';
 import CheckoutPage from './pages/CheckoutPage.jsx';
@@ -12,6 +13,12 @@ function RequireAuthRedirect() {
   const location = useLocation();
   const next = encodeURIComponent(`${location.pathname}${location.search}`);
   return <Navigate to={`/login?next=${next}`} replace />;
+}
+
+function AuthenticatedNextRedirect() {
+  const [searchParams] = useSearchParams();
+  const nextPath = getSafeNextPath(searchParams.get('next'));
+  return <Navigate to={nextPath} replace />;
 }
 
 function MobileBottomNav() {
@@ -306,7 +313,7 @@ export default function App() {
                 path="/login"
                 element={
                   user ? (
-                    <Navigate to="/" replace />
+                    <AuthenticatedNextRedirect />
                   ) : (
                     <LoginPage onAuthSuccess={loadSession} onNotify={notify} />
                   )
@@ -316,9 +323,19 @@ export default function App() {
                 path="/signup"
                 element={
                   user ? (
-                    <Navigate to="/" replace />
+                    <AuthenticatedNextRedirect />
                   ) : (
                     <SignupPage onAuthSuccess={loadSession} onNotify={notify} />
+                  )
+                }
+              />
+              <Route
+                path="/forgot-password"
+                element={
+                  user ? (
+                    <AuthenticatedNextRedirect />
+                  ) : (
+                    <ForgotPasswordPage onNotify={notify} />
                   )
                 }
               />

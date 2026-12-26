@@ -220,8 +220,25 @@ test('Merchant API 2: Checkout approval, signed webhook with retries, status che
     assert.equal(approveRes.status, 200);
     const approveBody = await approveRes.json();
     assert.equal(approveBody.paymentRequest.status, 'PAID');
-    assert.equal(approveBody.webhookResult.delivered, true);
-    assert.equal(approveBody.webhookResult.attempts, 2); // 1 failed + 1 retry succeeded
+    assert.equal(approveBody.webhookResult, undefined);
+
+    // Wait for background webhook delivery to reach DELIVERED with 2 attempts
+    let delivery = null;
+    const deadline = Date.now() + 5000;
+    while (Date.now() < deadline) {
+      const delRes = await pool.query(
+        `SELECT status, attempts FROM webhook_deliveries WHERE merchant_id = $1 ORDER BY created_at DESC LIMIT 1`,
+        [merchant.id]
+      );
+      if (delRes.rows[0]?.status === 'DELIVERED') {
+        delivery = delRes.rows[0];
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    assert.ok(delivery, 'Webhook delivery should become DELIVERED');
+    assert.equal(delivery.status, 'DELIVERED');
+    assert.equal(delivery.attempts, 2); // 1 failed + 1 retry succeeded
 
     // Verify HMAC-SHA256 webhook signature
     const evt1 = receivedEvents[0];

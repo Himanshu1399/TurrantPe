@@ -5,6 +5,7 @@ import {
   findUserById,
   findUserByPhoneWithPassword,
   hashSecret,
+  resetPasswordWithPin,
   verifySecret,
 } from '../user/user.repository.js';
 import {
@@ -96,6 +97,37 @@ export function createAuthRouter({ dbPool, authRateLimitMax = 15 } = {}) {
       return res.json({ user });
     } catch {
       return res.status(500).json({ error: 'Failed to log in' });
+    }
+  });
+
+  router.post('/forgot-password', authLimiter, async (req, res) => {
+    const { phone, pin, newPassword } = req.body || {};
+
+    if (!phone || typeof phone !== 'string' || !/^\d{10,15}$/.test(phone.trim())) {
+      return res.status(400).json({ error: 'Valid phone number is required (10-15 digits)' });
+    }
+    if (typeof pin !== 'string' || !PIN_RE.test(pin)) {
+      return res.status(400).json({ error: 'UPI PIN must be a 4-digit number' });
+    }
+    if (typeof newPassword !== 'string' || newPassword.length < 6) {
+      return res.status(400).json({ error: 'New password must be at least 6 characters' });
+    }
+
+    try {
+      const newPasswordHash = await hashSecret(newPassword);
+      const result = await resetPasswordWithPin(dbPool, {
+        phone: phone.trim(),
+        pin,
+        newPasswordHash,
+      });
+
+      if (!result.ok) {
+        return res.status(result.status).json({ error: result.error });
+      }
+
+      return res.json({ ok: true, message: 'Password updated. You can now log in.' });
+    } catch {
+      return res.status(500).json({ error: 'Failed to reset password' });
     }
   });
 

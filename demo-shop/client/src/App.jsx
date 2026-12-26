@@ -1,5 +1,22 @@
 import { useEffect, useState } from 'react';
 
+const MY_ORDERS_KEY = 'demoshop_order_ids';
+
+function getMyOrderIds() {
+  try {
+    return JSON.parse(localStorage.getItem(MY_ORDERS_KEY) || '[]');
+  } catch {
+    return [];
+  }
+}
+
+function saveMyOrderId(orderId) {
+  const existing = getMyOrderIds();
+  if (!existing.includes(orderId)) {
+    localStorage.setItem(MY_ORDERS_KEY, JSON.stringify([orderId, ...existing]));
+  }
+}
+
 function formatRupees(paise) {
   return new Intl.NumberFormat('en-IN', {
     style: 'currency',
@@ -26,7 +43,8 @@ export default function App() {
       }
       if (ordersRes.ok) {
         const d = await ordersRes.json();
-        setOrders(d.orders || []);
+        const myIds = new Set(getMyOrderIds());
+        setOrders((d.orders || []).filter((o) => myIds.has(o.orderId)));
       }
     } catch {
       setError('Could not connect to Demo Shop backend (port 5005).');
@@ -68,6 +86,7 @@ export default function App() {
       if (!res.ok) {
         throw new Error(data.error || 'Could not create order');
       }
+      saveMyOrderId(data.order.orderId);
       window.location.href = data.checkoutUrl;
     } catch (err) {
       setError(err.message);
@@ -125,6 +144,14 @@ export default function App() {
                 >
                   {activeOrder.status}
                 </span>
+                {activeOrder.status === 'PENDING' && activeOrder.checkoutUrl ? (
+                  <a
+                    href={activeOrder.checkoutUrl}
+                    className="rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-500"
+                  >
+                    Complete Payment →
+                  </a>
+                ) : null}
                 <button
                   type="button"
                   onClick={() => verifyOrderFromBackend(activeOrder.orderId)}
@@ -178,17 +205,27 @@ export default function App() {
                       {o.item?.name} · {formatRupees(o.amountPaise)}
                     </span>
                   </div>
-                  <span
-                    className={`font-semibold ${
-                      o.status === 'PAID'
-                        ? 'text-emerald-400'
-                        : o.status === 'REFUNDED'
-                          ? 'text-sky-400'
-                          : 'text-amber-400'
-                    }`}
-                  >
-                    {o.status}
-                  </span>
+                  <div className="flex items-center gap-3">
+                    {o.status === 'PENDING' && o.checkoutUrl ? (
+                      <a
+                        href={o.checkoutUrl}
+                        className="rounded-lg bg-indigo-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-indigo-500"
+                      >
+                        Complete Payment →
+                      </a>
+                    ) : null}
+                    <span
+                      className={`font-semibold ${
+                        o.status === 'PAID'
+                          ? 'text-emerald-400'
+                          : o.status === 'REFUNDED'
+                            ? 'text-sky-400'
+                            : 'text-amber-400'
+                      }`}
+                    >
+                      {o.status}
+                    </span>
+                  </div>
                 </div>
               ))}
             </div>

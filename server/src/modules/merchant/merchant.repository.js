@@ -290,7 +290,7 @@ export async function approveCheckoutRequest(
 
   const paymentRequest = updatedRes.rows[0] || { ...reqRow, status: 'PAID', payment_id: transfer.payment.id };
 
-  const webhookResult = await deliverWebhook(dbPool, {
+  deliverWebhook(dbPool, {
     merchant: {
       id: reqRow.merchant_id,
       webhook_url: reqRow.webhook_url,
@@ -304,9 +304,11 @@ export async function approveCheckoutRequest(
       status: paymentRequest.status,
       paymentId: transfer.payment.id,
     },
+  }).catch((err) => {
+    console.error('Webhook delivery error:', err.message);
   });
 
-  return { paymentRequest, payment: transfer.payment, webhookResult };
+  return { paymentRequest, payment: transfer.payment };
 }
 
 export async function refundPaymentRequest(dbPool, { merchant, orderId }) {

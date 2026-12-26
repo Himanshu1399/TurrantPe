@@ -359,3 +359,81 @@ test('Auth 8: Check balance requires valid 4-digit UPI PIN', async () => {
   const balBody = await okPin.json();
   assert.equal(balBody.balancePaise, '12300');
 });
+
+test('Auth 9: Forgot password verifies UPI PIN, locks after 3 wrong PINs, and updates password', async () => {
+  await fetch(`${baseUrl}/api/auth/signup`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      fullName: 'Reset User',
+      phone: '9888888890',
+      password: 'oldpassword',
+      pin: '4321',
+      vpa: 'resetuser@turrantpe',
+    }),
+  });
+
+  // Wrong PIN fails
+  const wrongRes = await fetch(`${baseUrl}/api/auth/forgot-password`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      phone: '9888888890',
+      pin: '9999',
+      newPassword: 'newpassword1',
+    }),
+  });
+  assert.equal(wrongRes.status, 401);
+
+  // Valid PIN resets password
+  const okRes = await fetch(`${baseUrl}/api/auth/forgot-password`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      phone: '9888888890',
+      pin: '4321',
+      newPassword: 'newpassword1',
+    }),
+  });
+  assert.equal(okRes.status, 200);
+
+  // Old password no longer works
+  const oldLogin = await fetch(`${baseUrl}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ phone: '9888888890', password: 'oldpassword' }),
+  });
+  assert.equal(oldLogin.status, 401);
+
+  // New password works
+  const newLogin = await fetch(`${baseUrl}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ phone: '9888888890', password: 'newpassword1' }),
+  });
+  assert.equal(newLogin.status, 200);
+
+  // 3 wrong PINs on forgot-password lock the PIN
+  for (let i = 0; i < 2; i += 1) {
+    const r = await fetch(`${baseUrl}/api/auth/forgot-password`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        phone: '9888888890',
+        pin: '0000',
+        newPassword: 'anotherpassword',
+      }),
+    });
+    assert.equal(r.status, 401);
+  }
+  const lockedRes = await fetch(`${baseUrl}/api/auth/forgot-password`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      phone: '9888888890',
+      pin: '0000',
+      newPassword: 'anotherpassword',
+    }),
+  });
+  assert.equal(lockedRes.status, 423);
+});

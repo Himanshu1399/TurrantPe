@@ -1,13 +1,16 @@
 import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { AlertCircle } from 'lucide-react';
-import { apiRequest } from '../api.js';
+import { apiRequest, getSafeNextPath } from '../api.js';
 
 const INPUT_CLASS =
   'w-full rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00baf2] focus-visible:border-[#00baf2]';
 
 export default function SignupPage({ onAuthSuccess }) {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const nextPath = getSafeNextPath(searchParams.get('next'));
+  const loginUrl = nextPath !== '/' ? `/login?next=${encodeURIComponent(nextPath)}` : '/login';
   const [form, setForm] = useState({
     fullName: '',
     phone: '',
@@ -28,7 +31,7 @@ export default function SignupPage({ onAuthSuccess }) {
         body: JSON.stringify(form),
       });
       await onAuthSuccess();
-      navigate('/');
+      navigate(nextPath);
     } catch (err) {
       setError(err.message);
     } finally {
@@ -173,7 +176,7 @@ export default function SignupPage({ onAuthSuccess }) {
       <p className="mt-5 text-center text-xs text-slate-600">
         Already have an account?{' '}
         <Link
-          to="/login"
+          to={loginUrl}
           className="font-semibold text-[#002970] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00baf2] rounded"
         >
           Log In

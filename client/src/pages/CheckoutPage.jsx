@@ -89,6 +89,16 @@ export default function CheckoutPage({ allOwnedAccounts, onRefreshSession, onNot
   }
 
   const isPending = checkout.status === 'PENDING';
+  const safeRedirectUrl =
+    typeof checkout.redirectUrl === 'string' && /^https?:\/\//i.test(checkout.redirectUrl)
+      ? checkout.redirectUrl
+      : null;
+
+  const statusMessages = {
+    PAID: 'Payment completed. You can return to the shop now.',
+    EXPIRED: 'This payment request has expired.',
+    REFUNDED: 'This payment has been refunded.',
+  };
 
   return (
     <div className="mx-auto max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-7">
@@ -205,15 +215,38 @@ export default function CheckoutPage({ allOwnedAccounts, onRefreshSession, onNot
               ? 'Approving...'
               : `Approve & Pay ${formatRupees(checkout.amountPaise)}`}
           </button>
+
+          {safeRedirectUrl ? (
+            <div className="text-center">
+              <a
+                href={safeRedirectUrl}
+                className="inline-block text-xs font-semibold text-slate-600 hover:text-[#002970] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00baf2] rounded"
+              >
+                Cancel and return to shop
+              </a>
+            </div>
+          ) : null}
         </form>
       ) : (
-        <div className="mt-5 text-center">
-          <Link
-            to="/"
-            className="inline-block rounded-xl bg-[#002970] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#001d52] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00baf2]"
-          >
-            Back to Home
-          </Link>
+        <div className="mt-5 space-y-3 text-center">
+          <p className="text-xs font-medium text-slate-600">
+            {statusMessages[checkout.status] || `Payment status: ${checkout.status}`}
+          </p>
+          {safeRedirectUrl ? (
+            <a
+              href={safeRedirectUrl}
+              className="inline-block rounded-xl bg-[#002970] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#001d52] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00baf2]"
+            >
+              Return to shop
+            </a>
+          ) : (
+            <Link
+              to="/"
+              className="inline-block rounded-xl bg-[#002970] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#001d52] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00baf2]"
+            >
+              Back to Home
+            </Link>
+          )}
         </div>
       )}
     </div>

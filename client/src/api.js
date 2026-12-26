@@ -29,3 +29,10 @@ export function rupeesToPaise(rupeesStr) {
   if (!Number.isFinite(parsed)) return NaN;
   return Math.round(parsed * 100);
 }
+
+export function getSafeNextPath(raw) {
+  if (typeof raw === 'string' && raw.startsWith('/') && !raw.startsWith('//')) {
+    return raw;
+  }
+  return '/';
+}

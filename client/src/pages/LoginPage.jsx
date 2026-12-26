@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { AlertCircle } from 'lucide-react';
-import { apiRequest } from '../api.js';
+import { apiRequest, getSafeNextPath } from '../api.js';
 
 const INPUT_CLASS =
   'w-full rounded-xl border border-slate-300 bg-slate-50 px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00baf2] focus-visible:border-[#00baf2]';
@@ -9,7 +9,10 @@ const INPUT_CLASS =
 export default function LoginPage({ onAuthSuccess }) {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const nextPath = searchParams.get('next') || '/';
+  const nextPath = getSafeNextPath(searchParams.get('next'));
+  const signupUrl = nextPath !== '/' ? `/signup?next=${encodeURIComponent(nextPath)}` : '/signup';
+  const forgotPasswordUrl =
+    nextPath !== '/' ? `/forgot-password?next=${encodeURIComponent(nextPath)}` : '/forgot-password';
   const [form, setForm] = useState({ phone: '', password: '' });
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -58,12 +61,17 @@ export default function LoginPage({ onAuthSuccess }) {
           />
         </div>
         <div>
-          <label
-            htmlFor="login-password"
-            className="mb-1.5 block text-xs font-semibold text-slate-700"
-          >
-            Password
-          </label>
+          <div className="mb-1.5 flex items-center justify-between">
+            <label htmlFor="login-password" className="block text-xs font-semibold text-slate-700">
+              Password
+            </label>
+            <Link
+              to={forgotPasswordUrl}
+              className="text-xs font-semibold text-[#002970] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00baf2] rounded"
+            >
+              Forgot password?
+            </Link>
+          </div>
           <input
             id="login-password"
             required
@@ -100,7 +108,7 @@ export default function LoginPage({ onAuthSuccess }) {
       <p className="mt-5 text-center text-xs text-slate-600">
         New to TurrantPe?{' '}
         <Link
-          to="/signup"
+          to={signupUrl}
           className="font-semibold text-[#002970] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00baf2] rounded"
         >
           Create an account
